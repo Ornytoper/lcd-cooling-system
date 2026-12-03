@@ -22,7 +22,10 @@ fi
 # От прошлой ручной установки мог остаться висячий symlink в multi-user.target.wants
 sudo rm -f /etc/systemd/system/multi-user.target.wants/turzx-lcd.service
 sudo systemctl daemon-reload
-sudo systemctl enable --now turzx-lcd.service
+sudo systemctl enable turzx-lcd.service
+# restart (не enable --now): после установки пакета может ещё работать процесс
+# из прежней ручной установки, и его нужно заменить пакетным бинарником
+sudo systemctl restart turzx-lcd.service
 sleep 2
 systemctl --no-pager --lines=5 status turzx-lcd.service || true
 echo
