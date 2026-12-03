@@ -35,6 +35,10 @@ for f in postinst prerm postrm; do
     install -m 755 "packaging/debian/$f" "$stage/DEBIAN/$f"
 done
 
+# Конфиг — conffile: при обновлении dpkg не затирает настройки пользователя.
+printf '/etc/lcd-cooling-system/config.toml\n' > "$stage/DEBIAN/conffiles"
+chmod 644 "$stage/DEBIAN/conffiles"
+
 find "$stage" -type d -exec chmod 755 {} +
 
 size="$(du -sk "$stage/usr" | cut -f1)"

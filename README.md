@@ -44,7 +44,7 @@
 ### Debian / Ubuntu (.deb)
 
 ```bash
-sudo apt install ./lcd-cooling-system_0.2.0_amd64.deb
+sudo apt install ./lcd-cooling-system_0.3.1_amd64.deb
 sudo systemctl enable --now turzx-lcd     # автозапуск
 turzx-lcd-gui                             # окно настроек
 ```
@@ -63,9 +63,9 @@ turzx-lcd-gui                             # окно настроек
 ### AppImage (любой дистрибутив)
 
 ```bash
-chmod +x lcd-cooling-system-0.2.0-x86_64.AppImage
-./lcd-cooling-system-0.2.0-x86_64.AppImage           # окно настроек
-./lcd-cooling-system-0.2.0-x86_64.AppImage --daemon  # демон (нужен доступ к /dev/ttyACM0)
+chmod +x lcd-cooling-system-0.3.1-x86_64.AppImage
+./lcd-cooling-system-0.3.1-x86_64.AppImage           # окно настроек
+./lcd-cooling-system-0.3.1-x86_64.AppImage --daemon  # демон (нужен доступ к /dev/ttyACM0)
 ```
 
 Конфиг AppImage держит в `~/.config/lcd-cooling-system/config.toml`.
