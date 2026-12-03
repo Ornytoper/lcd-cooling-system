@@ -8,7 +8,7 @@ cd "$root"
 version="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
 out="$root/dist"
 appdir="$out/AppDir"
-tool="$out/appimagetool-x86_64.AppImage"
+tool="$root/target/appimagetool-x86_64.AppImage"
 
 echo "== сборка бинарников =="
 CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" cargo build --release

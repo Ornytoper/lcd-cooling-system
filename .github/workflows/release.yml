@@ -28,6 +28,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/*.deb
-            dist/*.AppImage
+            dist/lcd-cooling-system_*.deb
+            dist/lcd-cooling-system-*.AppImage
           generate_release_notes: true
