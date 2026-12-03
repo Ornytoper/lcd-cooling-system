@@ -12,7 +12,7 @@ use eframe::egui;
 use image::RgbImage;
 
 use turzx_lcd::canvas::{self, Color, Fonts};
-use turzx_lcd::config::Config;
+use turzx_lcd::config::{Config, SkinCfg};
 use turzx_lcd::skins::{self, Ui};
 use turzx_lcd::stats::{Collector, Stats};
 
@@ -72,6 +72,13 @@ fn install_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum BarChoice {
+    Scale,
+    Accent,
+    Fixed,
+}
+
 struct App {
     config_path: PathBuf,
     cfg: Config,
@@ -95,6 +102,12 @@ struct App {
     autostart: bool,
     autostart_busy: bool,
     pending: Option<mpsc::Receiver<Result<String, String>>>,
+    skin_text_scale: f32,
+    skin_bar_scale: f32,
+    skin_bar_mode: BarChoice,
+    skin_bar_fixed: [u8; 3],
+    use_accent_override: bool,
+    skin_accent_rgb: [u8; 3],
 }
 
 impl App {
@@ -136,23 +149,87 @@ impl App {
             autostart: autostart_enabled(),
             autostart_busy: false,
             pending: None,
+            skin_text_scale: skins::DEFAULT_TEXT_SCALE,
+            skin_bar_scale: 1.0,
+            skin_bar_mode: BarChoice::Scale,
+            skin_bar_fixed: [63, 214, 107],
+            use_accent_override: false,
+            skin_accent_rgb: accent,
         };
+        app.load_skin_cfg();
         app.stats = app.collector.sample();
         app.render_all(&cc.egui_ctx);
         app
     }
 
+    fn draw_skin(&self, skin: &skins::Skin, stats: &Stats) -> RgbImage {
+        let cfg = self.skin_cfg_for(skin.id);
+        let ui =
+            Ui::new(&self.fonts, self.accent, self.background.as_ref()).with_overrides(Some(&cfg));
+        (skin.draw)(&ui, stats)
+    }
+
+    fn skin_cfg_for(&self, id: &str) -> SkinCfg {
+        if id == skins::all()[self.selected].id {
+            self.pending_skin_cfg()
+        } else {
+            self.cfg.skins.get(id).cloned().unwrap_or_default()
+        }
+    }
+
+    fn pending_skin_cfg(&self) -> SkinCfg {
+        let defaults = skins::DEFAULT_TEXT_SCALE;
+        SkinCfg {
+            accent: if self.use_accent_override {
+                Some(canvas::to_hex(self.skin_accent_rgb))
+            } else {
+                None
+            },
+            text_scale: if (self.skin_text_scale - defaults).abs() > 0.005 {
+                Some(self.skin_text_scale)
+            } else {
+                None
+            },
+            bar_scale: if (self.skin_bar_scale - 1.0).abs() > 0.005 {
+                Some(self.skin_bar_scale)
+            } else {
+                None
+            },
+            bar_colors: match self.skin_bar_mode {
+                BarChoice::Scale => None,
+                BarChoice::Accent => Some("accent".into()),
+                BarChoice::Fixed => Some(canvas::to_hex(self.skin_bar_fixed)),
+            },
+        }
+    }
+
+    fn load_skin_cfg(&mut self) {
+        let id = skins::all()[self.selected].id;
+        let c = self.cfg.skins.get(id).cloned().unwrap_or_default();
+        self.use_accent_override = c.accent.is_some();
+        self.skin_accent_rgb = c.accent.as_deref().map(canvas::hex).unwrap_or(self.accent);
+        self.skin_text_scale = c.text_scale.unwrap_or(skins::DEFAULT_TEXT_SCALE);
+        self.skin_bar_scale = c.bar_scale.unwrap_or(1.0);
+        self.skin_bar_mode = match c
+            .bar_colors
+            .as_deref()
+            .map(skins::BarMode::parse)
+            .unwrap_or(skins::BarMode::Scale)
+        {
+            skins::BarMode::Scale => BarChoice::Scale,
+            skins::BarMode::Accent => BarChoice::Accent,
+            skins::BarMode::Fixed(color) => {
+                self.skin_bar_fixed = color;
+                BarChoice::Fixed
+            }
+        };
+    }
+
     fn render_all(&mut self, ctx: &egui::Context) {
         let stats = self.stats.clone();
-        let (fonts, accent, background) = (&self.fonts, self.accent, self.background.as_ref());
-        let ui = Ui {
-            fonts,
-            accent,
-            background,
-        };
         self.thumbs.clear();
         for (i, skin) in skins::all().iter().enumerate() {
-            let img = (skin.draw)(&ui, &stats);
+            let img = self.draw_skin(skin, &stats);
             self.thumbs.push(ctx.load_texture(
                 format!("thumb-{i}"),
                 to_color_image(&img),
@@ -165,14 +242,8 @@ impl App {
 
     fn render_big(&mut self, ctx: &egui::Context) {
         let stats = self.stats.clone();
-        let (fonts, accent, background) = (&self.fonts, self.accent, self.background.as_ref());
-        let ui = Ui {
-            fonts,
-            accent,
-            background,
-        };
         let skin = &skins::all()[self.selected];
-        let img = (skin.draw)(&ui, &stats);
+        let img = self.draw_skin(skin, &stats);
         self.big = Some(ctx.load_texture(
             format!("big-{}", self.big_stamp),
             to_color_image(&img),
@@ -189,11 +260,18 @@ impl App {
         cfg.theme.accent = canvas::to_hex(self.accent);
         cfg.display.rotation = self.rotation;
         cfg.display.brightness = self.brightness;
+        let id = skin.id.to_string();
+        let pending = self.pending_skin_cfg();
+        if pending.is_empty() {
+            cfg.skins.remove(&id);
+        } else {
+            cfg.skins.insert(id, pending);
+        }
         self.cfg = cfg.clone();
         match cfg.save(&self.config_path) {
             Ok(()) => {
                 self.status = format!(
-                    "Применено: «{}», поворот {}°, яркость {}%",
+                    "Применено: «{}», поворот {}°, яркость {}%, настройки скина сохранены",
                     skin.title, self.rotation, self.brightness
                 );
                 self.status_ok = true;
@@ -393,6 +471,7 @@ impl eframe::App for App {
                     for i in 0..skins::all().len() {
                         if self.skin_row(ui, i) {
                             self.selected = i;
+                            self.load_skin_cfg();
                             self.render_big(ctx);
                         }
                         ui.add_space(4.0);
@@ -480,6 +559,89 @@ impl eframe::App for App {
                     ui.label("Яркость:");
                     ui.add(egui::Slider::new(&mut self.brightness, 5..=100).suffix("%"));
                 });
+
+                ui.add_space(6.0);
+                let skin_title = skins::all()[self.selected].title;
+                egui::CollapsingHeader::new(format!("Тонкая настройка «{skin_title}»"))
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            if ui
+                                .checkbox(&mut self.use_accent_override, "Свой цвет акцента")
+                                .changed()
+                            {
+                                self.render_all(ctx);
+                            }
+                            if self.use_accent_override
+                                && ui
+                                    .color_edit_button_srgb(&mut self.skin_accent_rgb)
+                                    .changed()
+                            {
+                                self.render_all(ctx);
+                            }
+                        });
+                        if ui
+                            .add(
+                                egui::Slider::new(&mut self.skin_text_scale, 0.8..=1.6)
+                                    .text("Размер шрифта"),
+                            )
+                            .changed()
+                        {
+                            self.render_big(ctx);
+                        }
+                        if ui
+                            .add(
+                                egui::Slider::new(&mut self.skin_bar_scale, 0.6..=1.8)
+                                    .text("Размер элементов"),
+                            )
+                            .changed()
+                        {
+                            self.render_big(ctx);
+                        }
+                        ui.horizontal(|ui| {
+                            ui.label("Цвет баров:");
+                            if ui
+                                .selectable_label(
+                                    self.skin_bar_mode == BarChoice::Scale,
+                                    "по значению",
+                                )
+                                .clicked()
+                            {
+                                self.skin_bar_mode = BarChoice::Scale;
+                                self.render_all(ctx);
+                            }
+                            if ui
+                                .selectable_label(self.skin_bar_mode == BarChoice::Accent, "акцент")
+                                .clicked()
+                            {
+                                self.skin_bar_mode = BarChoice::Accent;
+                                self.render_all(ctx);
+                            }
+                            if ui
+                                .selectable_label(self.skin_bar_mode == BarChoice::Fixed, "свой")
+                                .clicked()
+                            {
+                                self.skin_bar_mode = BarChoice::Fixed;
+                                self.render_all(ctx);
+                            }
+                            if self.skin_bar_mode == BarChoice::Fixed
+                                && ui
+                                    .color_edit_button_srgb(&mut self.skin_bar_fixed)
+                                    .changed()
+                            {
+                                self.render_big(ctx);
+                            }
+                        });
+                        ui.add_space(4.0);
+                        if ui.button("Сбросить настройки скина").clicked() {
+                            self.use_accent_override = false;
+                            self.skin_accent_rgb = self.accent;
+                            self.skin_text_scale = skins::DEFAULT_TEXT_SCALE;
+                            self.skin_bar_scale = 1.0;
+                            self.skin_bar_mode = BarChoice::Scale;
+                            self.render_all(ctx);
+                        }
+                    });
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     let mut checked = self.autostart;

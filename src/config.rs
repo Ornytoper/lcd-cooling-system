@@ -1,5 +1,6 @@
 //! Config file shared by the daemon and the settings UI.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -12,6 +13,37 @@ pub struct Config {
     pub update: UpdateCfg,
     pub theme: ThemeCfg,
     pub stats: StatsCfg,
+    /// Per-skin overrides, keyed by skin id (`[skins.vice]`).
+    #[serde(default)]
+    pub skins: BTreeMap<String, SkinCfg>,
+}
+
+/// Fine-tuning for a single skin. Every field is optional: absent means
+/// "use the global / built-in default".
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SkinCfg {
+    /// Overrides `[theme] accent` for this skin only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
+    /// Multiplier for every text size in this skin (default 1.14).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_scale: Option<f32>,
+    /// Multiplier for bar heights and gauge thickness (default 1.0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bar_scale: Option<f32>,
+    /// `scale` (green→yellow→red), `accent`, or a `#RRGGBB` colour.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bar_colors: Option<String>,
+}
+
+impl SkinCfg {
+    pub fn is_empty(&self) -> bool {
+        self.accent.is_none()
+            && self.text_scale.is_none()
+            && self.bar_scale.is_none()
+            && self.bar_colors.is_none()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -155,6 +187,28 @@ mod tests {
         assert_eq!(back.theme.skin, "grid");
         assert_eq!(back.display.rotation, 180);
         assert_eq!(back.display.brightness, 42);
+    }
+
+    #[test]
+    fn per_skin_overrides_roundtrip() {
+        let mut cfg = Config::default();
+        cfg.skins.insert(
+            "vice".into(),
+            SkinCfg {
+                accent: Some("#FF2D95".into()),
+                text_scale: Some(1.3),
+                bar_scale: Some(1.2),
+                bar_colors: Some("accent".into()),
+            },
+        );
+        let text = toml::to_string_pretty(&cfg).unwrap();
+        assert!(text.contains("[skins.vice]"), "ожидалась секция skins.vice");
+        let back: Config = toml::from_str(&text).unwrap();
+        let vice = back.skins.get("vice").unwrap();
+        assert_eq!(vice.accent.as_deref(), Some("#FF2D95"));
+        assert_eq!(vice.text_scale, Some(1.3));
+        assert_eq!(vice.bar_scale, Some(1.2));
+        assert_eq!(vice.bar_colors.as_deref(), Some("accent"));
     }
 
     #[test]

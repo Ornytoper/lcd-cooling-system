@@ -378,16 +378,8 @@ fn main() -> Result<()> {
         let b = canvas::hex("#35C8FF");
         println!("влияние цвета акцента на скин (средняя разница по каналам):");
         for skin in skins::all() {
-            let ua = Ui {
-                fonts: &fonts,
-                accent: a,
-                background: None,
-            };
-            let ub = Ui {
-                fonts: &fonts,
-                accent: b,
-                background: None,
-            };
+            let ua = Ui::new(&fonts, a, None);
+            let ub = Ui::new(&fonts, b, None);
             let ia = (skin.draw)(&ua, &st);
             let ib = (skin.draw)(&ub, &st);
             let mut sum = 0f64;
@@ -431,12 +423,9 @@ fn main() -> Result<()> {
         } else {
             Collector::new(cfg.stats.gpu).sample()
         };
-        let ui = Ui {
-            fonts: &fonts,
-            accent,
-            background: background.as_ref(),
-        };
         for skin in skins::all() {
+            let ui =
+                Ui::new(&fonts, accent, background.as_ref()).with_overrides(cfg.skins.get(skin.id));
             let img = (skin.draw)(&ui, &st);
             let path = format!("{dir}/{}.png", skin.id);
             img.save(&path)?;
@@ -451,11 +440,8 @@ fn main() -> Result<()> {
         } else {
             Collector::new(cfg.stats.gpu).sample()
         };
-        let ui = Ui {
-            fonts: &fonts,
-            accent,
-            background: background.as_ref(),
-        };
+        let ui =
+            Ui::new(&fonts, accent, background.as_ref()).with_overrides(cfg.skins.get(skin.id));
         let img = (skin.draw)(&ui, &st);
         img.save(path)
             .with_context(|| format!("не удалось сохранить {path}"))?;
@@ -609,11 +595,8 @@ fn main() -> Result<()> {
         }
 
         let st = collector.sample();
-        let ui = Ui {
-            fonts: &fonts,
-            accent,
-            background: background.as_ref(),
-        };
+        let ui =
+            Ui::new(&fonts, accent, background.as_ref()).with_overrides(cfg.skins.get(skin.id));
         let img = (skin.draw)(&ui, &st);
         if let Some(dir) = &args.record {
             let _ = std::fs::create_dir_all(dir);

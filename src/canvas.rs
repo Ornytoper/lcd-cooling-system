@@ -29,6 +29,8 @@ pub fn mix(a: Color, b: Color, t: f32) -> Color {
 pub struct Fonts {
     pub bold: FontVec,
     pub regular: FontVec,
+    pub mono: FontVec,
+    pub serif: FontVec,
 }
 
 impl Fonts {
@@ -51,9 +53,24 @@ impl Fonts {
             }
             anyhow::bail!("не найден TTF-шрифт (проверьте пакет fonts-dejavu-core)")
         };
+        let mono = [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+        ];
+        let serif = [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
+        ];
         let bold = FontVec::try_from_vec(read(&candidates_bold)?).context("bad bold font")?;
         let regular = FontVec::try_from_vec(read(&candidates_regular)?).context("bad font")?;
-        Ok(Self { bold, regular })
+        let mono = FontVec::try_from_vec(read(&mono)?).context("bad mono font")?;
+        let serif = FontVec::try_from_vec(read(&serif)?).context("bad serif font")?;
+        Ok(Self {
+            bold,
+            regular,
+            mono,
+            serif,
+        })
     }
 }
 
@@ -227,6 +244,37 @@ impl Canvas {
                 let cov = cov_radial * cov_ang;
                 if cov > 0.0 {
                     self.put(x, y, color, cov * alpha);
+                }
+            }
+        }
+    }
+
+    /// Thick anti-aliased line segment.
+    #[allow(clippy::too_many_arguments)]
+    pub fn line(
+        &mut self,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        width: f32,
+        color: Color,
+        alpha: f32,
+    ) {
+        let steps = ((x1 - x0).abs().max((y1 - y0).abs()) / 0.5).max(1.0) as i32;
+        let r = width / 2.0;
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32;
+            let cx = x0 + (x1 - x0) * t;
+            let cy = y0 + (y1 - y0) * t;
+            for oy in (cy - r - 1.0) as i32..=(cy + r + 1.0) as i32 {
+                for ox in (cx - r - 1.0) as i32..=(cx + r + 1.0) as i32 {
+                    let d =
+                        ((ox as f32 + 0.5 - cx).powi(2) + (oy as f32 + 0.5 - cy).powi(2)).sqrt();
+                    let cov = (r + 0.5 - d).clamp(0.0, 1.0);
+                    if cov > 0.0 {
+                        self.put(ox, oy, color, cov * alpha);
+                    }
                 }
             }
         }
