@@ -511,246 +511,265 @@ impl eframe::App for App {
             });
 
         egui::CentralPanel::default().show(ctx, |ui| {
-            ui.vertical_centered(|ui| {
-                ui.add_space(4.0);
-                ui.label(
-                    egui::RichText::new(format!("Скин: {}", skins::all()[self.selected].title))
-                        .size(15.0)
-                        .strong(),
-                );
-                ui.add_space(2.0);
-                if let Some(tex) = &self.big {
-                    let sized =
-                        egui::load::SizedTexture::new(tex.id(), egui::vec2(PREVIEW, PREVIEW));
-                    ui.add(egui::Image::new(sized));
-                }
-                ui.add_space(8.0);
-                ui.separator();
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.label("Поворот экрана:");
-                    for deg in [0u32, 90, 180, 270] {
-                        if ui
-                            .selectable_label(self.rotation == deg, format!("{deg}°"))
-                            .clicked()
-                        {
-                            self.rotation = deg;
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Скин: {}",
+                                skins::all()[self.selected].title
+                            ))
+                            .size(15.0)
+                            .strong(),
+                        );
+                        ui.add_space(2.0);
+                        if let Some(tex) = &self.big {
+                            let sized = egui::load::SizedTexture::new(
+                                tex.id(),
+                                egui::vec2(PREVIEW, PREVIEW),
+                            );
+                            ui.add(egui::Image::new(sized));
                         }
-                    }
-                    ui.add_space(8.0);
-                    ui.label(
-                        egui::RichText::new("если текст на экране повёрнут")
-                            .size(11.0)
-                            .color(DIM),
-                    );
-                });
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.label("Цвет акцента:");
-                    if ui.color_edit_button_srgb(&mut self.accent_rgb).changed() {
-                        self.accent = self.accent_rgb;
-                        self.render_big(ctx);
-                    }
-                    for (hex, rgb) in PALETTE {
-                        let color = egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
-                        let selected = self.accent == rgb;
-                        let text = egui::RichText::new("●").color(color).size(16.0);
-                        if ui
-                            .add(
-                                egui::Button::new(text)
-                                    .frame(selected)
-                                    .min_size(egui::vec2(22.0, 22.0)),
-                            )
-                            .on_hover_text(hex)
-                            .clicked()
-                        {
-                            self.accent = rgb;
-                            self.accent_rgb = rgb;
-                            self.render_big(ctx);
-                        }
-                    }
-                });
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.label("Яркость:");
-                    ui.add(egui::Slider::new(&mut self.brightness, 5..=100).suffix("%"));
-                });
-
-                ui.add_space(6.0);
-                let skin_title = skins::all()[self.selected].title;
-                egui::CollapsingHeader::new(format!("Тонкая настройка «{skin_title}»"))
-                    .default_open(false)
-                    .show(ui, |ui| {
+                        ui.add_space(8.0);
+                        ui.separator();
+                        ui.add_space(8.0);
                         ui.horizontal(|ui| {
-                            if ui
-                                .checkbox(&mut self.use_accent_override, "Свой цвет акцента")
-                                .changed()
-                            {
-                                self.render_all(ctx);
+                            ui.label("Поворот экрана:");
+                            for deg in [0u32, 90, 180, 270] {
+                                if ui
+                                    .selectable_label(self.rotation == deg, format!("{deg}°"))
+                                    .clicked()
+                                {
+                                    self.rotation = deg;
+                                }
                             }
-                            if self.use_accent_override
-                                && ui
-                                    .color_edit_button_srgb(&mut self.skin_accent_rgb)
-                                    .changed()
-                            {
-                                self.render_all(ctx);
-                            }
+                            ui.add_space(8.0);
+                            ui.label(
+                                egui::RichText::new("если текст на экране повёрнут")
+                                    .size(11.0)
+                                    .color(DIM),
+                            );
                         });
-                        if ui
-                            .add(
-                                egui::Slider::new(&mut self.skin_text_scale, 0.8..=1.6)
-                                    .text("Размер шрифта"),
-                            )
-                            .changed()
-                        {
-                            self.render_big(ctx);
-                        }
-                        if ui
-                            .add(
-                                egui::Slider::new(&mut self.skin_bar_scale, 0.6..=1.8)
-                                    .text("Размер элементов"),
-                            )
-                            .changed()
-                        {
-                            self.render_big(ctx);
-                        }
+                        ui.add_space(6.0);
                         ui.horizontal(|ui| {
-                            ui.label("Цвет баров:");
-                            if ui
-                                .selectable_label(
-                                    self.skin_bar_mode == BarChoice::Scale,
-                                    "по значению",
-                                )
-                                .clicked()
-                            {
-                                self.skin_bar_mode = BarChoice::Scale;
-                                self.render_all(ctx);
-                            }
-                            if ui
-                                .selectable_label(self.skin_bar_mode == BarChoice::Accent, "акцент")
-                                .clicked()
-                            {
-                                self.skin_bar_mode = BarChoice::Accent;
-                                self.render_all(ctx);
-                            }
-                            if ui
-                                .selectable_label(self.skin_bar_mode == BarChoice::Fixed, "свой")
-                                .clicked()
-                            {
-                                self.skin_bar_mode = BarChoice::Fixed;
-                                self.render_all(ctx);
-                            }
-                            if self.skin_bar_mode == BarChoice::Fixed
-                                && ui
-                                    .color_edit_button_srgb(&mut self.skin_bar_fixed)
-                                    .changed()
-                            {
+                            ui.label("Цвет акцента:");
+                            if ui.color_edit_button_srgb(&mut self.accent_rgb).changed() {
+                                self.accent = self.accent_rgb;
                                 self.render_big(ctx);
                             }
+                            for (hex, rgb) in PALETTE {
+                                let color = egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+                                let selected = self.accent == rgb;
+                                let text = egui::RichText::new("●").color(color).size(16.0);
+                                if ui
+                                    .add(
+                                        egui::Button::new(text)
+                                            .frame(selected)
+                                            .min_size(egui::vec2(22.0, 22.0)),
+                                    )
+                                    .on_hover_text(hex)
+                                    .clicked()
+                                {
+                                    self.accent = rgb;
+                                    self.accent_rgb = rgb;
+                                    self.render_big(ctx);
+                                }
+                            }
                         });
-                        ui.add_space(4.0);
+                        ui.add_space(6.0);
                         ui.horizontal(|ui| {
-                            ui.label("Главный показатель:");
-                            egui::ComboBox::from_id_salt("primary-metric")
-                                .width(220.0)
-                                .selected_text(self.skin_primary.title())
-                                .show_ui(ui, |ui| {
-                                    for metric in turzx_lcd::metrics::ALL {
-                                        if ui
-                                            .selectable_label(
-                                                self.skin_primary == *metric,
-                                                metric.title(),
-                                            )
-                                            .clicked()
-                                        {
-                                            self.skin_primary = *metric;
-                                            self.render_all(ctx);
-                                        }
+                            ui.label("Яркость:");
+                            ui.add(egui::Slider::new(&mut self.brightness, 5..=100).suffix("%"));
+                        });
+
+                        ui.add_space(6.0);
+                        let skin_title = skins::all()[self.selected].title;
+                        egui::CollapsingHeader::new(format!("Тонкая настройка «{skin_title}»"))
+                            .default_open(true)
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    if ui
+                                        .checkbox(
+                                            &mut self.use_accent_override,
+                                            "Свой цвет акцента",
+                                        )
+                                        .changed()
+                                    {
+                                        self.render_all(ctx);
+                                    }
+                                    if self.use_accent_override
+                                        && ui
+                                            .color_edit_button_srgb(&mut self.skin_accent_rgb)
+                                            .changed()
+                                    {
+                                        self.render_all(ctx);
                                     }
                                 });
+                                if ui
+                                    .add(
+                                        egui::Slider::new(&mut self.skin_text_scale, 0.8..=1.6)
+                                            .text("Размер шрифта"),
+                                    )
+                                    .changed()
+                                {
+                                    self.render_big(ctx);
+                                }
+                                if ui
+                                    .add(
+                                        egui::Slider::new(&mut self.skin_bar_scale, 0.6..=1.8)
+                                            .text("Размер элементов"),
+                                    )
+                                    .changed()
+                                {
+                                    self.render_big(ctx);
+                                }
+                                ui.horizontal(|ui| {
+                                    ui.label("Цвет баров:");
+                                    if ui
+                                        .selectable_label(
+                                            self.skin_bar_mode == BarChoice::Scale,
+                                            "по значению",
+                                        )
+                                        .clicked()
+                                    {
+                                        self.skin_bar_mode = BarChoice::Scale;
+                                        self.render_all(ctx);
+                                    }
+                                    if ui
+                                        .selectable_label(
+                                            self.skin_bar_mode == BarChoice::Accent,
+                                            "акцент",
+                                        )
+                                        .clicked()
+                                    {
+                                        self.skin_bar_mode = BarChoice::Accent;
+                                        self.render_all(ctx);
+                                    }
+                                    if ui
+                                        .selectable_label(
+                                            self.skin_bar_mode == BarChoice::Fixed,
+                                            "свой",
+                                        )
+                                        .clicked()
+                                    {
+                                        self.skin_bar_mode = BarChoice::Fixed;
+                                        self.render_all(ctx);
+                                    }
+                                    if self.skin_bar_mode == BarChoice::Fixed
+                                        && ui
+                                            .color_edit_button_srgb(&mut self.skin_bar_fixed)
+                                            .changed()
+                                    {
+                                        self.render_big(ctx);
+                                    }
+                                });
+                                ui.add_space(4.0);
+                                ui.horizontal(|ui| {
+                                    ui.label("Главный показатель:");
+                                    egui::ComboBox::from_id_salt("primary-metric")
+                                        .width(220.0)
+                                        .selected_text(self.skin_primary.title())
+                                        .show_ui(ui, |ui| {
+                                            for metric in turzx_lcd::metrics::ALL {
+                                                if ui
+                                                    .selectable_label(
+                                                        self.skin_primary == *metric,
+                                                        metric.title(),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    self.skin_primary = *metric;
+                                                    self.render_all(ctx);
+                                                }
+                                            }
+                                        });
+                                });
+                                ui.label(
+                                    egui::RichText::new("Показывать в списке:")
+                                        .size(11.0)
+                                        .color(DIM),
+                                );
+                                let mut changed = false;
+                                for metric in turzx_lcd::metrics::ALL {
+                                    let mut on = self.skin_metrics.contains(metric);
+                                    if ui.checkbox(&mut on, metric.title()).changed() {
+                                        if on {
+                                            if !self.skin_metrics.contains(metric) {
+                                                self.skin_metrics.push(*metric);
+                                            }
+                                        } else {
+                                            self.skin_metrics.retain(|m| m != metric);
+                                        }
+                                        changed = true;
+                                    }
+                                }
+                                if changed {
+                                    // keep the canonical order so previews and the screen match
+                                    self.skin_metrics.sort_by_key(|m| {
+                                        turzx_lcd::metrics::ALL
+                                            .iter()
+                                            .position(|x| x == m)
+                                            .unwrap_or(99)
+                                    });
+                                    self.render_all(ctx);
+                                }
+                                ui.add_space(4.0);
+                                if ui.button("Сбросить настройки скина").clicked()
+                                {
+                                    self.use_accent_override = false;
+                                    self.skin_accent_rgb = self.accent;
+                                    self.skin_text_scale = skins::DEFAULT_TEXT_SCALE;
+                                    self.skin_bar_scale = 1.0;
+                                    self.skin_bar_mode = BarChoice::Scale;
+                                    self.skin_primary = turzx_lcd::metrics::DEFAULT_PRIMARY;
+                                    self.skin_metrics = turzx_lcd::metrics::DEFAULT_ROWS.to_vec();
+                                    self.render_all(ctx);
+                                }
+                            });
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            let mut checked = self.autostart;
+                            let resp = ui.add_enabled(
+                                !self.autostart_busy,
+                                egui::Checkbox::new(&mut checked, "Запускать при старте системы"),
+                            );
+                            if resp.changed() {
+                                self.set_autostart(checked);
+                            }
+                            if self.autostart_busy {
+                                ui.spinner();
+                            }
+                            ui.label(
+                                egui::RichText::new("через systemd (потребуется пароль)")
+                                    .size(10.5)
+                                    .color(DIM),
+                            );
                         });
+                        ui.add_space(10.0);
+                        if ui
+                            .add(
+                                egui::Button::new(egui::RichText::new("Применить").size(15.0))
+                                    .min_size(egui::vec2(200.0, 36.0)),
+                            )
+                            .clicked()
+                        {
+                            self.apply();
+                        }
+                        if !self.status.is_empty() {
+                            ui.add_space(6.0);
+                            let color = if self.status_ok { OK } else { ERR };
+                            ui.label(egui::RichText::new(&self.status).color(color));
+                        }
+                        ui.add_space(8.0);
                         ui.label(
-                            egui::RichText::new("Показывать в списке:")
-                                .size(11.0)
+                            egui::RichText::new(format!("конфиг: {}", self.config_path.display()))
+                                .size(10.0)
                                 .color(DIM),
                         );
-                        let mut changed = false;
-                        for metric in turzx_lcd::metrics::ALL {
-                            let mut on = self.skin_metrics.contains(metric);
-                            if ui.checkbox(&mut on, metric.title()).changed() {
-                                if on {
-                                    if !self.skin_metrics.contains(metric) {
-                                        self.skin_metrics.push(*metric);
-                                    }
-                                } else {
-                                    self.skin_metrics.retain(|m| m != metric);
-                                }
-                                changed = true;
-                            }
-                        }
-                        if changed {
-                            // keep the canonical order so previews and the screen match
-                            self.skin_metrics.sort_by_key(|m| {
-                                turzx_lcd::metrics::ALL
-                                    .iter()
-                                    .position(|x| x == m)
-                                    .unwrap_or(99)
-                            });
-                            self.render_all(ctx);
-                        }
-                        ui.add_space(4.0);
-                        if ui.button("Сбросить настройки скина").clicked() {
-                            self.use_accent_override = false;
-                            self.skin_accent_rgb = self.accent;
-                            self.skin_text_scale = skins::DEFAULT_TEXT_SCALE;
-                            self.skin_bar_scale = 1.0;
-                            self.skin_bar_mode = BarChoice::Scale;
-                            self.skin_primary = turzx_lcd::metrics::DEFAULT_PRIMARY;
-                            self.skin_metrics = turzx_lcd::metrics::DEFAULT_ROWS.to_vec();
-                            self.render_all(ctx);
-                        }
                     });
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    let mut checked = self.autostart;
-                    let resp = ui.add_enabled(
-                        !self.autostart_busy,
-                        egui::Checkbox::new(&mut checked, "Запускать при старте системы"),
-                    );
-                    if resp.changed() {
-                        self.set_autostart(checked);
-                    }
-                    if self.autostart_busy {
-                        ui.spinner();
-                    }
-                    ui.label(
-                        egui::RichText::new("через systemd (потребуется пароль)")
-                            .size(10.5)
-                            .color(DIM),
-                    );
                 });
-                ui.add_space(10.0);
-                if ui
-                    .add(
-                        egui::Button::new(egui::RichText::new("Применить").size(15.0))
-                            .min_size(egui::vec2(200.0, 36.0)),
-                    )
-                    .clicked()
-                {
-                    self.apply();
-                }
-                if !self.status.is_empty() {
-                    ui.add_space(6.0);
-                    let color = if self.status_ok { OK } else { ERR };
-                    ui.label(egui::RichText::new(&self.status).color(color));
-                }
-                ui.add_space(8.0);
-                ui.label(
-                    egui::RichText::new(format!("конфиг: {}", self.config_path.display()))
-                        .size(10.0)
-                        .color(DIM),
-                );
-            });
         });
 
         ctx.request_repaint_after(Duration::from_millis(700));
