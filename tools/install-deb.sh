@@ -19,7 +19,9 @@ if [ -f "$root/config.toml" ]; then
     sudo install -m 664 -o root -g users "$root/config.toml" /etc/lcd-cooling-system/config.toml
 fi
 
-sudo systemctl disable turzx-lcd >/dev/null 2>&1 || true
+# От прошлой ручной установки мог остаться висячий symlink в multi-user.target.wants
+sudo rm -f /etc/systemd/system/multi-user.target.wants/turzx-lcd.service
+sudo systemctl daemon-reload
 sudo systemctl enable --now turzx-lcd.service
 sleep 2
 systemctl --no-pager --lines=5 status turzx-lcd.service || true
