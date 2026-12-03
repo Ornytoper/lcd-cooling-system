@@ -1,0 +1,34 @@
+[package]
+name = "turzx-lcd"
+version = "0.2.0"
+edition = "2021"
+description = "Dashboard and control UI for Turing/TURZX Rev C USB LCD panels (2.1\"/2.8\"/5\"/8\")"
+
+[lib]
+name = "turzx_lcd"
+path = "src/lib.rs"
+
+[[bin]]
+name = "turzx-lcd"
+path = "src/main.rs"
+
+[[bin]]
+name = "turzx-lcd-gui"
+path = "src/bin/gui.rs"
+
+[dependencies]
+anyhow = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+ab_glyph = "0.2"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+serialport = { version = "4", default-features = false }
+libc = "0.2"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+eframe = { version = "0.31", default-features = false, features = ["glow", "wayland", "x11", "default_fonts"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

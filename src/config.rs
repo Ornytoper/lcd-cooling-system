@@ -1,0 +1,162 @@
+//! Config file shared by the daemon and the settings UI.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Config {
+    pub display: DisplayCfg,
+    pub update: UpdateCfg,
+    pub theme: ThemeCfg,
+    pub stats: StatsCfg,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DisplayCfg {
+    pub port: String,
+    pub brightness: u8,
+    pub rotation: u32,
+    pub width: u32,
+    pub height: u32,
+    pub flow_control: bool,
+    pub format: String,
+}
+
+impl Default for DisplayCfg {
+    fn default() -> Self {
+        Self {
+            port: "auto".into(),
+            brightness: 55,
+            rotation: 270,
+            width: 480,
+            height: 480,
+            flow_control: true,
+            format: "auto".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateCfg {
+    pub interval_ms: u64,
+    pub full_frame_every: u32,
+}
+
+impl Default for UpdateCfg {
+    fn default() -> Self {
+        Self {
+            interval_ms: 1000,
+            full_frame_every: 1,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ThemeCfg {
+    /// Skin id, see `skins::all()`.
+    pub skin: String,
+    pub accent: String,
+    pub background: String,
+}
+
+impl Default for ThemeCfg {
+    fn default() -> Self {
+        Self {
+            skin: "dial".into(),
+            accent: "#35C8FF".into(),
+            background: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StatsCfg {
+    pub gpu: bool,
+}
+
+impl Default for StatsCfg {
+    fn default() -> Self {
+        Self { gpu: true }
+    }
+}
+
+impl Config {
+    /// Path resolution shared by both binaries: `$TURZX_CONFIG`, `./config.toml`,
+    /// then `config.toml` next to (or two levels above) the executable.
+    pub fn default_path() -> PathBuf {
+        if let Ok(p) = std::env::var("TURZX_CONFIG") {
+            if !p.is_empty() {
+                return PathBuf::from(p);
+            }
+        }
+        let local = PathBuf::from("config.toml");
+        if local.exists() {
+            return local;
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                for candidate in [dir.join("config.toml"), dir.join("../../config.toml")] {
+                    if candidate.exists() {
+                        return candidate;
+                    }
+                }
+            }
+        }
+        local
+    }
+
+    pub fn load(path: &Path) -> Result<Self> {
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("не удалось прочитать {}", path.display()))?;
+        toml::from_str(&text).with_context(|| format!("ошибка в {}", path.display()))
+    }
+
+    /// Load, or fall back to defaults when the file is missing/broken.
+    pub fn load_or_default(path: &Path) -> Self {
+        Self::load(path).unwrap_or_default()
+    }
+
+    pub fn save(&self, path: &Path) -> Result<()> {
+        let text = toml::to_string_pretty(self).context("не удалось сериализовать конфиг")?;
+        std::fs::write(path, text)
+            .with_context(|| format!("не удалось записать {}", path.display()))
+    }
+}
+
+/// Last modification time, used for hot-reload.
+pub fn mtime(path: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).ok()?.modified().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_roundtrip_keeps_skin_and_rotation() {
+        let mut cfg = Config::default();
+        cfg.theme.skin = "grid".into();
+        cfg.display.rotation = 180;
+        cfg.display.brightness = 42;
+        let text = toml::to_string_pretty(&cfg).unwrap();
+        let back: Config = toml::from_str(&text).unwrap();
+        assert_eq!(back.theme.skin, "grid");
+        assert_eq!(back.display.rotation, 180);
+        assert_eq!(back.display.brightness, 42);
+    }
+
+    #[test]
+    fn partial_config_uses_defaults() {
+        let cfg: Config = toml::from_str("[theme]\nskin = \"mono\"\n").unwrap();
+        assert_eq!(cfg.theme.skin, "mono");
+        assert_eq!(cfg.display.rotation, 270);
+        assert_eq!(cfg.display.format, "auto");
+    }
+}

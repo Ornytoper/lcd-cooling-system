@@ -1,0 +1,20 @@
+[display]
+port = "auto"
+brightness = 55
+rotation = 270
+width = 480
+height = 480
+flow_control = false
+format = "auto"
+
+[update]
+interval_ms = 1000
+full_frame_every = 1
+
+[theme]
+skin = "dual"
+accent = "#FFB020"
+background = ""
+
+[stats]
+gpu = true
