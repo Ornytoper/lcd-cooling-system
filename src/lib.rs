@@ -3,6 +3,7 @@
 pub mod canvas;
 pub mod config;
 pub mod lcd;
+pub mod metrics;
 pub mod skins;
 pub mod stats;
 

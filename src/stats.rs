@@ -12,6 +12,9 @@ pub struct GpuStats {
     pub mem_used_mb: Option<f32>,
     pub mem_total_mb: Option<f32>,
     pub power_w: Option<f32>,
+    pub clock_mhz: Option<f32>,
+    pub mem_clock_mhz: Option<f32>,
+    pub fan_pct: Option<f32>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -26,6 +29,10 @@ pub struct Stats {
     pub cpu_model: String,
     pub cpu_temp_c: Option<f32>,
     pub cpu_load_pct: f32,
+    pub cpu_mhz_avg: Option<f32>,
+    pub cpu_mhz_max: Option<f32>,
+    pub cpu_package_w: Option<f32>,
+    pub load_avg: Option<f32>,
     pub mem_used_gb: f32,
     pub mem_total_gb: f32,
     pub nvme_temp_c: Option<f32>,
@@ -40,6 +47,7 @@ pub struct Collector {
     have_prev: bool,
     gpu_enabled: bool,
     gpu_name: Option<String>,
+    rapl_prev: Option<(std::time::Instant, u64)>,
 }
 
 impl Collector {
@@ -50,15 +58,21 @@ impl Collector {
             have_prev: false,
             gpu_enabled,
             gpu_name: None,
+            rapl_prev: None,
         }
     }
 
     pub fn sample(&mut self) -> Stats {
         let cpu_load = self.cpu_load();
+        let (mhz_avg, mhz_max) = cpu_mhz();
         Stats {
             cpu_model: cpu_model(),
             cpu_temp_c: cpu_temp(),
             cpu_load_pct: cpu_load,
+            cpu_mhz_avg: mhz_avg,
+            cpu_mhz_max: mhz_max,
+            cpu_package_w: self.package_watts(),
+            load_avg: load_avg(),
             mem_used_gb: 0.0,
             mem_total_gb: 0.0,
             nvme_temp_c: nvme_temp(),
@@ -67,6 +81,19 @@ impl Collector {
             uptime: uptime(),
         }
         .with_memory()
+    }
+
+    /// Package power from Intel RAPL (root only; None otherwise).
+    fn package_watts(&mut self) -> Option<f32> {
+        let path = "/sys/class/powercap/intel-rapl:0/energy_uj";
+        let now = std::time::Instant::now();
+        let value: u64 = fs::read_to_string(path).ok()?.trim().parse().ok()?;
+        let previous = self.rapl_prev.replace((now, value))?;
+        let dt = now.duration_since(previous.0).as_secs_f32();
+        if dt < 0.2 || value < previous.1 {
+            return None;
+        }
+        Some((value - previous.1) as f32 / 1_000_000.0 / dt)
     }
 
     fn cpu_load(&mut self) -> f32 {
@@ -102,7 +129,7 @@ impl Collector {
         }
         let out = Command::new("nvidia-smi")
             .args([
-                "--query-gpu=name,temperature.gpu,utilization.gpu,memory.used,memory.total,power.draw",
+                "--query-gpu=name,temperature.gpu,utilization.gpu,memory.used,memory.total,power.draw,clocks.gr,clocks.mem,fan.speed",
                 "--format=csv,noheader,nounits",
             ])
             .output()
@@ -132,6 +159,9 @@ impl Collector {
             mem_used_mb: num(parts[3]),
             mem_total_mb: num(parts[4]),
             power_w: num(parts[5]),
+            clock_mhz: parts.get(6).and_then(|v| num(v)),
+            mem_clock_mhz: parts.get(7).and_then(|v| num(v)),
+            fan_pct: parts.get(8).and_then(|v| num(v)),
         })
     }
 }
@@ -209,6 +239,32 @@ fn cpu_temp() -> Option<f32> {
         }
     }
     best
+}
+
+/// Average and maximum core frequency in MHz.
+fn cpu_mhz() -> (Option<f32>, Option<f32>) {
+    let mut values: Vec<f32> = Vec::new();
+    if let Ok(entries) = fs::read_dir("/sys/devices/system/cpu") {
+        for entry in entries.flatten() {
+            let path = entry.path().join("cpufreq/scaling_cur_freq");
+            if let Ok(text) = fs::read_to_string(path) {
+                if let Ok(khz) = text.trim().parse::<u32>() {
+                    values.push(khz as f32 / 1000.0);
+                }
+            }
+        }
+    }
+    if values.is_empty() {
+        return (None, None);
+    }
+    let sum: f32 = values.iter().sum();
+    let max = values.iter().cloned().fold(0.0f32, f32::max);
+    (Some(sum / values.len() as f32), Some(max))
+}
+
+fn load_avg() -> Option<f32> {
+    let text = fs::read_to_string("/proc/loadavg").ok()?;
+    text.split_whitespace().next()?.parse().ok()
 }
 
 fn nvme_temp() -> Option<f32> {

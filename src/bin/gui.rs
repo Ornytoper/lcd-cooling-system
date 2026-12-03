@@ -13,6 +13,7 @@ use image::RgbImage;
 
 use turzx_lcd::canvas::{self, Color, Fonts};
 use turzx_lcd::config::{Config, SkinCfg};
+use turzx_lcd::metrics::Metric;
 use turzx_lcd::skins::{self, Ui};
 use turzx_lcd::stats::{Collector, Stats};
 
@@ -108,6 +109,8 @@ struct App {
     skin_bar_fixed: [u8; 3],
     use_accent_override: bool,
     skin_accent_rgb: [u8; 3],
+    skin_primary: Metric,
+    skin_metrics: Vec<Metric>,
 }
 
 impl App {
@@ -155,6 +158,8 @@ impl App {
             skin_bar_fixed: [63, 214, 107],
             use_accent_override: false,
             skin_accent_rgb: accent,
+            skin_primary: turzx_lcd::metrics::DEFAULT_PRIMARY,
+            skin_metrics: turzx_lcd::metrics::DEFAULT_ROWS.to_vec(),
         };
         app.load_skin_cfg();
         app.stats = app.collector.sample();
@@ -200,6 +205,21 @@ impl App {
                 BarChoice::Accent => Some("accent".into()),
                 BarChoice::Fixed => Some(canvas::to_hex(self.skin_bar_fixed)),
             },
+            primary: if self.skin_primary != turzx_lcd::metrics::DEFAULT_PRIMARY {
+                Some(self.skin_primary.id().to_string())
+            } else {
+                None
+            },
+            metrics: if self.skin_metrics != turzx_lcd::metrics::DEFAULT_ROWS.to_vec() {
+                Some(
+                    self.skin_metrics
+                        .iter()
+                        .map(|m| m.id().to_string())
+                        .collect(),
+                )
+            } else {
+                None
+            },
         }
     }
 
@@ -223,6 +243,16 @@ impl App {
                 BarChoice::Fixed
             }
         };
+        self.skin_primary = c
+            .primary
+            .as_deref()
+            .and_then(Metric::parse)
+            .unwrap_or(turzx_lcd::metrics::DEFAULT_PRIMARY);
+        self.skin_metrics = c
+            .metrics
+            .as_ref()
+            .map(|list| list.iter().filter_map(|id| Metric::parse(id)).collect())
+            .unwrap_or_else(|| turzx_lcd::metrics::DEFAULT_ROWS.to_vec());
     }
 
     fn render_all(&mut self, ctx: &egui::Context) {
@@ -619,12 +649,64 @@ impl eframe::App for App {
                             }
                         });
                         ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.label("Главный показатель:");
+                            egui::ComboBox::from_id_salt("primary-metric")
+                                .width(220.0)
+                                .selected_text(self.skin_primary.title())
+                                .show_ui(ui, |ui| {
+                                    for metric in turzx_lcd::metrics::ALL {
+                                        if ui
+                                            .selectable_label(
+                                                self.skin_primary == *metric,
+                                                metric.title(),
+                                            )
+                                            .clicked()
+                                        {
+                                            self.skin_primary = *metric;
+                                            self.render_all(ctx);
+                                        }
+                                    }
+                                });
+                        });
+                        ui.label(
+                            egui::RichText::new("Показывать в списке:")
+                                .size(11.0)
+                                .color(DIM),
+                        );
+                        let mut changed = false;
+                        for metric in turzx_lcd::metrics::ALL {
+                            let mut on = self.skin_metrics.contains(metric);
+                            if ui.checkbox(&mut on, metric.title()).changed() {
+                                if on {
+                                    if !self.skin_metrics.contains(metric) {
+                                        self.skin_metrics.push(*metric);
+                                    }
+                                } else {
+                                    self.skin_metrics.retain(|m| m != metric);
+                                }
+                                changed = true;
+                            }
+                        }
+                        if changed {
+                            // keep the canonical order so previews and the screen match
+                            self.skin_metrics.sort_by_key(|m| {
+                                turzx_lcd::metrics::ALL
+                                    .iter()
+                                    .position(|x| x == m)
+                                    .unwrap_or(99)
+                            });
+                            self.render_all(ctx);
+                        }
+                        ui.add_space(4.0);
                         if ui.button("Сбросить настройки скина").clicked() {
                             self.use_accent_override = false;
                             self.skin_accent_rgb = self.accent;
                             self.skin_text_scale = skins::DEFAULT_TEXT_SCALE;
                             self.skin_bar_scale = 1.0;
                             self.skin_bar_mode = BarChoice::Scale;
+                            self.skin_primary = turzx_lcd::metrics::DEFAULT_PRIMARY;
+                            self.skin_metrics = turzx_lcd::metrics::DEFAULT_ROWS.to_vec();
                             self.render_all(ctx);
                         }
                     });

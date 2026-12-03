@@ -35,6 +35,12 @@ pub struct SkinCfg {
     /// `scale` (green→yellow→red), `accent`, or a `#RRGGBB` colour.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bar_colors: Option<String>,
+    /// Metric shown as the skin's main value (`cpu_temp`, `gpu_temp`, ...).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub primary: Option<String>,
+    /// Ordered list of metrics shown in the skin's list/rows part.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metrics: Option<Vec<String>>,
 }
 
 impl SkinCfg {
@@ -43,6 +49,8 @@ impl SkinCfg {
             && self.text_scale.is_none()
             && self.bar_scale.is_none()
             && self.bar_colors.is_none()
+            && self.primary.is_none()
+            && self.metrics.is_none()
     }
 }
 
@@ -199,6 +207,8 @@ mod tests {
                 text_scale: Some(1.3),
                 bar_scale: Some(1.2),
                 bar_colors: Some("accent".into()),
+                primary: Some("gpu_temp".into()),
+                metrics: Some(vec!["cpu_temp".into(), "ram_pct".into()]),
             },
         );
         let text = toml::to_string_pretty(&cfg).unwrap();
@@ -209,6 +219,11 @@ mod tests {
         assert_eq!(vice.text_scale, Some(1.3));
         assert_eq!(vice.bar_scale, Some(1.2));
         assert_eq!(vice.bar_colors.as_deref(), Some("accent"));
+        assert_eq!(vice.primary.as_deref(), Some("gpu_temp"));
+        assert_eq!(
+            vice.metrics.as_deref(),
+            Some(["cpu_temp".to_string(), "ram_pct".to_string()].as_slice())
+        );
     }
 
     #[test]

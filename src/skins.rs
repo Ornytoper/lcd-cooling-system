@@ -58,6 +58,10 @@ pub struct Ui<'a> {
     pub text_scale: f32,
     pub bar_scale: f32,
     pub bar_mode: BarMode,
+    /// Metric used for the skin's main value / gauge.
+    pub primary: crate::metrics::Metric,
+    /// Ordered metrics for the list part of the skin.
+    pub metrics: Vec<crate::metrics::Metric>,
 }
 
 impl<'a> Ui<'a> {
@@ -73,6 +77,8 @@ impl<'a> Ui<'a> {
             text_scale: DEFAULT_TEXT_SCALE,
             bar_scale: 1.0,
             bar_mode: BarMode::Scale,
+            primary: crate::metrics::DEFAULT_PRIMARY,
+            metrics: crate::metrics::DEFAULT_ROWS.to_vec(),
         }
     }
 
@@ -90,6 +96,18 @@ impl<'a> Ui<'a> {
             }
             if let Some(m) = &c.bar_colors {
                 self.bar_mode = BarMode::parse(m);
+            }
+            if let Some(p) = c.primary.as_deref().and_then(crate::metrics::Metric::parse) {
+                self.primary = p;
+            }
+            if let Some(list) = &c.metrics {
+                let parsed: Vec<_> = list
+                    .iter()
+                    .filter_map(|id| crate::metrics::Metric::parse(id))
+                    .collect();
+                if !parsed.is_empty() {
+                    self.metrics = parsed;
+                }
             }
         }
         self
@@ -110,6 +128,53 @@ impl<'a> Ui<'a> {
 
     pub fn bar_h(&self, h: f32) -> f32 {
         (h * self.bar_scale).max(1.5)
+    }
+
+    /// (caption, value, fill) for the skin's hero metric.
+    pub fn primary_view(&self, s: &Stats) -> (String, String, Option<f32>) {
+        (
+            self.primary.short().to_string(),
+            self.primary.value(s),
+            self.primary.frac(s),
+        )
+    }
+
+    /// Configured rows, excluding the hero metric, capped at `max`.
+    pub fn row_views(&self, s: &Stats, max: usize) -> Vec<(String, String, Option<f32>)> {
+        self.metrics
+            .iter()
+            .filter(|m| **m != self.primary)
+            .take(max)
+            .map(|m| (m.short().to_string(), m.value(s), m.frac(s)))
+            .collect()
+    }
+
+    /// Rows for skins without a hero element: the hero metric comes first,
+    /// then the configured list.
+    pub fn all_views(&self, s: &Stats, max: usize) -> Vec<(String, String, Option<f32>)> {
+        let mut out = vec![self.primary_view(s)];
+        for metric in self.metrics.iter().filter(|m| **m != self.primary) {
+            if out.len() >= max {
+                break;
+            }
+            out.push((metric.short().to_string(), metric.value(s), metric.frac(s)));
+        }
+        out
+    }
+
+    /// Colour for a metric's gauge: temperature metrics follow the heat scale,
+    /// everything else uses the accent colour.
+    pub fn metric_color(&self, metric: crate::metrics::Metric, s: &Stats) -> Color {
+        if metric.is_temp() {
+            let temp = match metric {
+                crate::metrics::Metric::GpuTemp => s.gpu.as_ref().and_then(|g| g.temp_c),
+                crate::metrics::Metric::NvmeTemp => s.nvme_temp_c,
+                _ => s.cpu_temp_c,
+            };
+            temp_color(self, temp.unwrap_or(0.0))
+        } else {
+            self.accent
+        }
     }
 }
 
@@ -265,10 +330,6 @@ fn temp_color(ui: &Ui, temp: f32) -> Color {
     }
 }
 
-fn gpu_color(ui: &Ui) -> Color {
-    mix(ui.accent, [120, 230, 180], 0.55)
-}
-
 /// Green -> yellow -> red for progress bars, depending on how full they are.
 fn scale_color(t: f32) -> Color {
     let t = t.clamp(0.0, 1.0);
@@ -282,11 +343,7 @@ fn scale_color(t: f32) -> Color {
     }
 }
 
-fn frac_temp(t: Option<f32>) -> f32 {
-    ((t.unwrap_or(0.0) - 20.0) / 80.0).clamp(0.0, 1.0)
-}
-
-fn group(n: u32) -> String {
+pub(crate) fn group(n: u32) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, ch) in s.chars().enumerate() {
@@ -317,28 +374,6 @@ fn date_str() -> String {
     )
 }
 
-fn temp_text(t: Option<f32>) -> String {
-    match t {
-        Some(v) => format!("{v:.0}°C"),
-        None => "—".into(),
-    }
-}
-
-fn mem_pct(s: &Stats) -> f32 {
-    if s.mem_total_gb > 0.0 {
-        s.mem_used_gb / s.mem_total_gb * 100.0
-    } else {
-        0.0
-    }
-}
-
-fn fan_text(s: &Stats) -> String {
-    match s.fans.first() {
-        Some(f) => format!("{} об/мин", group(f.rpm)),
-        None => "—".into(),
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 fn bar(c: &mut Canvas, ui: &Ui, x0: f32, x1: f32, y: f32, h: f32, frac: f32) {
     let h = ui.bar_h(h);
@@ -356,32 +391,20 @@ fn bar(c: &mut Canvas, ui: &Ui, x0: f32, x1: f32, y: f32, h: f32, frac: f32) {
     c.round_rect(x0, y, x0 + w, y + h, h / 2.0, ui.bar_color(frac), 1.0);
 }
 
-fn dial_ring(c: &mut Canvas, ui: &Ui, s: &Stats, cx: f32, cy: f32, r: f32, th: f32) {
+#[allow(clippy::too_many_arguments)]
+fn dial_ring(c: &mut Canvas, ui: &Ui, frac: f32, color: Color, cx: f32, cy: f32, r: f32, th: f32) {
     let th = ui.stroke(th);
-    let temp = s.cpu_temp_c.unwrap_or(0.0);
-    let color = temp_color(ui, temp);
     c.arc(cx, cy, r, th * 2.5, 225.0, 495.0, color, 0.05);
     c.arc(cx, cy, r, th, 225.0, 495.0, [46, 64, 86], 0.95);
-    if s.cpu_temp_c.is_some() {
-        c.arc(
-            cx,
-            cy,
-            r,
-            th,
-            225.0,
-            225.0 + 270.0 * frac_temp(s.cpu_temp_c),
-            color,
-            1.0,
-        );
-    }
+    c.arc(cx, cy, r, th, 225.0, 225.0 + 270.0 * frac, color, 1.0);
     let cap = |ang: f32| {
         let rad = ang.to_radians();
         (cx + rad.sin() * r, cy - rad.cos() * r)
     };
     let (sx, sy) = cap(225.0);
     c.arc(sx, sy, th / 2.0 - 0.5, th, 0.0, 360.0, [46, 64, 86], 1.0);
-    if s.cpu_temp_c.is_some() && frac_temp(s.cpu_temp_c) > 0.01 {
-        let (ex, ey) = cap(225.0 + 270.0 * frac_temp(s.cpu_temp_c));
+    if frac > 0.01 {
+        let (ex, ey) = cap(225.0 + 270.0 * frac);
         c.arc(ex, ey, th / 2.0 - 0.5, th, 0.0, 360.0, color, 1.0);
     }
 }
@@ -405,9 +428,21 @@ fn draw_dial(ui: &Ui, s: &Stats) -> RgbImage {
     );
 
     c.disc(240.0, 250.0, 134.0, [26, 42, 62], 0.30);
-    dial_ring(&mut c, ui, s, 240.0, 250.0, 150.0, 22.0);
+    let (label, value, frac) = ui.primary_view(s);
+    let color = ui.metric_color(ui.primary, s);
+    dial_ring(
+        &mut c,
+        ui,
+        frac.unwrap_or(0.0),
+        color,
+        240.0,
+        250.0,
+        150.0,
+        22.0,
+    );
 
-    let color = temp_color(ui, s.cpu_temp_c.unwrap_or(0.0));
+    // inner ring always shows CPU load: it is a different kind of gauge
+    let load = (s.cpu_load_pct / 100.0).clamp(0.0, 1.0);
     c.arc(
         240.0,
         250.0,
@@ -418,7 +453,6 @@ fn draw_dial(ui: &Ui, s: &Stats) -> RgbImage {
         [34, 48, 66],
         0.7,
     );
-    let load = (s.cpu_load_pct / 100.0).clamp(0.0, 1.0);
     if load > 0.003 {
         c.arc(
             240.0,
@@ -432,73 +466,43 @@ fn draw_dial(ui: &Ui, s: &Stats) -> RgbImage {
         );
     }
 
+    c.text(regular, 12.0, &label, 240.0, 186.0, MUTED, Align::Center);
     c.text(
-        regular,
-        12.0,
-        "ТЕМПЕРАТУРА CPU",
+        bold,
+        62.0,
+        &value,
         240.0,
-        186.0,
-        MUTED,
+        204.0,
+        mix(color, WHITE, 0.6),
         Align::Center,
     );
-    match s.cpu_temp_c {
-        Some(t) => {
-            c.text(
-                bold,
-                68.0,
-                &format!("{t:.0}°C"),
-                240.0,
-                202.0,
-                mix(color, WHITE, 0.62),
-                Align::Center,
-            );
-        }
-        None => {
-            c.text(bold, 68.0, "—", 240.0, 202.0, WHITE, Align::Center);
-        }
-    }
     c.text(
         regular,
         12.0,
         &format!("нагрузка {:.0}%", s.cpu_load_pct),
         240.0,
-        288.0,
+        284.0,
         mix(color, WHITE, 0.4),
         Align::Center,
     );
 
-    let gpu = match &s.gpu {
-        Some(g) => {
-            let mut t = String::from("GPU ");
-            t.push_str(&temp_text(g.temp_c));
-            if let Some(l) = g.load_pct {
-                t.push_str(&format!("  ·  {l:.0}%"));
-            }
-            t
-        }
-        None => "GPU —".into(),
-    };
-    c.text(bold, 14.0, &gpu, 240.0, 374.0, WHITE, Align::Center);
-    c.text(
-        regular,
-        12.0,
-        &format!(
-            "RAM {:.0}%  ·  {:.1} / {:.1} ГБ",
-            mem_pct(s),
-            s.mem_used_gb,
-            s.mem_total_gb
-        ),
-        240.0,
-        400.0,
-        MUTED,
-        Align::Center,
-    );
-    let mut last = format!("ПОМПА {}", fan_text(s));
-    if let Some(t) = s.nvme_temp_c {
-        last.push_str(&format!("  ·  NVMe {t:.0}°C"));
+    let mut y = 366.0f32;
+    for (label, value, frac) in ui.row_views(s, 3) {
+        let color = match frac {
+            Some(f) => mix(ui.bar_color(f), WHITE, 0.5),
+            None => MUTED,
+        };
+        c.text(
+            bold,
+            14.0,
+            &format!("{label} {value}"),
+            240.0,
+            y,
+            color,
+            Align::Center,
+        );
+        y += 26.0;
     }
-    c.text(regular, 11.0, &last, 240.0, 426.0, DIM, Align::Center);
-
     if !s.cpu_model.is_empty() {
         let model: String = s.cpu_model.chars().take(24).collect();
         c.text(
@@ -518,8 +522,8 @@ fn draw_minimal(ui: &Ui, s: &Stats) -> RgbImage {
     let mut c = canvas_for(ui);
     ui.bg(&mut c);
     let (bold, regular) = (ui.bold(), ui.regular());
-    let temp = s.cpu_temp_c.unwrap_or(0.0);
-    let color = temp_color(ui, temp);
+    let (label, value, frac) = ui.primary_view(s);
+    let color = ui.metric_color(ui.primary, s);
 
     c.text(regular, 15.0, &time_str(), 240.0, 72.0, DIM, Align::Center);
     c.arc(
@@ -532,37 +536,42 @@ fn draw_minimal(ui: &Ui, s: &Stats) -> RgbImage {
         [40, 56, 76],
         0.85,
     );
-    if s.cpu_temp_c.is_some() {
+    if let Some(f) = frac {
         c.arc(
             240.0,
             240.0,
             196.0,
             ui.stroke(6.0),
             225.0,
-            225.0 + 270.0 * frac_temp(s.cpu_temp_c),
+            225.0 + 270.0 * f,
             color,
             1.0,
         );
     }
-    c.text(regular, 13.0, "CPU", 240.0, 158.0, MUTED, Align::Center);
+    c.text(regular, 13.0, &label, 240.0, 158.0, MUTED, Align::Center);
     c.text(
         bold,
         84.0,
-        &temp_text(s.cpu_temp_c),
+        &value,
         240.0,
         182.0,
-        mix(ui.accent, WHITE, 0.3),
+        mix(color, WHITE, 0.3),
         Align::Center,
     );
-    c.text(
-        regular,
-        14.0,
-        &format!("загрузка {:.0}%", s.cpu_load_pct),
-        240.0,
-        330.0,
-        MUTED,
-        Align::Center,
-    );
+
+    let rows = ui.row_views(s, 2);
+    let line: Vec<String> = rows.iter().map(|(l, v, _)| format!("{l} {v}")).collect();
+    if !line.is_empty() {
+        c.text(
+            regular,
+            14.0,
+            &line.join("   ·   "),
+            240.0,
+            330.0,
+            MUTED,
+            Align::Center,
+        );
+    }
     c.text(regular, 11.0, &date_str(), 240.0, 420.0, DIM, Align::Center);
     c.into_image()
 }
@@ -583,25 +592,10 @@ fn draw_bars(ui: &Ui, s: &Stats) -> RgbImage {
         Align::Center,
     );
 
-    let gpu_temp = s.gpu.as_ref().and_then(|g| g.temp_c);
-    let rows: [(&str, String, f32); 4] = [
-        ("CPU", temp_text(s.cpu_temp_c), frac_temp(s.cpu_temp_c)),
-        ("GPU", temp_text(gpu_temp), frac_temp(gpu_temp)),
-        (
-            "ПАМЯТЬ",
-            format!("{:.0}%", mem_pct(s)),
-            (mem_pct(s) / 100.0).clamp(0.0, 1.0),
-        ),
-        (
-            "НАГРУЗКА",
-            format!("{:.0}%", s.cpu_load_pct),
-            (s.cpu_load_pct / 100.0).clamp(0.0, 1.0),
-        ),
-    ];
-
-    for (i, (label, value, frac)) in rows.iter().enumerate() {
-        let y = 120.0 + i as f32 * 78.0;
-        let color = ui.bar_color(*frac);
+    for (i, (label, value, frac)) in ui.all_views(s, 4).iter().enumerate() {
+        let y = 120.0 + i as f32 * 74.0;
+        let f = frac.unwrap_or(0.0);
+        let color = ui.bar_color(f);
         c.text(
             regular,
             11.0,
@@ -612,14 +606,10 @@ fn draw_bars(ui: &Ui, s: &Stats) -> RgbImage {
             Align::Left,
         );
         c.text(bold, 19.0, value, 410.0, y - 7.0, color, Align::Right);
-        bar(&mut c, ui, 70.0, 410.0, y + 24.0, 12.0, *frac);
+        if frac.is_some() {
+            bar(&mut c, ui, 70.0, 410.0, y + 24.0, 12.0, f);
+        }
     }
-
-    let mut foot = format!("ПОМПА {}", fan_text(s));
-    if let Some(t) = s.nvme_temp_c {
-        foot.push_str(&format!("  ·  NVMe {t:.0}°C"));
-    }
-    c.text(regular, 11.0, &foot, 240.0, 436.0, DIM, Align::Center);
     c.into_image()
 }
 
@@ -627,9 +617,9 @@ fn draw_dual(ui: &Ui, s: &Stats) -> RgbImage {
     let mut c = canvas_for(ui);
     ui.bg(&mut c);
     let (bold, regular) = (ui.bold(), ui.regular());
-    let cpu = s.cpu_temp_c;
-    let gpu = s.gpu.as_ref().and_then(|g| g.temp_c);
 
+    let (label, value, frac) = ui.primary_view(s);
+    let color = ui.metric_color(ui.primary, s);
     c.arc(
         240.0,
         240.0,
@@ -640,18 +630,20 @@ fn draw_dual(ui: &Ui, s: &Stats) -> RgbImage {
         [40, 56, 76],
         0.9,
     );
-    if cpu.is_some() {
+    if let Some(f) = frac {
         c.arc(
             240.0,
             240.0,
             178.0,
             ui.stroke(14.0),
             225.0,
-            225.0 + 270.0 * frac_temp(cpu),
-            temp_color(ui, cpu.unwrap_or(0.0)),
+            225.0 + 270.0 * f,
+            color,
             1.0,
         );
     }
+
+    let inner = ui.metrics.iter().copied().find(|m| *m != ui.primary);
     c.arc(
         240.0,
         240.0,
@@ -662,17 +654,19 @@ fn draw_dual(ui: &Ui, s: &Stats) -> RgbImage {
         [40, 56, 76],
         0.8,
     );
-    if gpu.is_some() {
-        c.arc(
-            240.0,
-            240.0,
-            148.0,
-            ui.stroke(9.0),
-            225.0,
-            225.0 + 270.0 * frac_temp(gpu),
-            gpu_color(ui),
-            1.0,
-        );
+    if let Some(metric) = inner {
+        if let Some(f) = metric.frac(s) {
+            c.arc(
+                240.0,
+                240.0,
+                148.0,
+                ui.stroke(9.0),
+                225.0,
+                225.0 + 270.0 * f,
+                ui.metric_color(metric, s),
+                1.0,
+            );
+        }
     }
 
     c.text(bold, 40.0, &time_str(), 240.0, 196.0, WHITE, Align::Center);
@@ -688,21 +682,30 @@ fn draw_dual(ui: &Ui, s: &Stats) -> RgbImage {
     c.text(
         regular,
         13.0,
-        &format!("CPU {}   ·   GPU {}", temp_text(cpu), temp_text(gpu)),
+        &format!("{label} {value}"),
         240.0,
-        278.0,
-        mix(WHITE, MUTED, 0.4),
+        276.0,
+        mix(color, WHITE, 0.4),
         Align::Center,
     );
-    c.text(
-        regular,
-        11.0,
-        &format!("нагрузка {:.0}%  ·  RAM {:.0}%", s.cpu_load_pct, mem_pct(s)),
-        240.0,
-        306.0,
-        DIM,
-        Align::Center,
-    );
+    let line: Vec<String> = ui
+        .metrics
+        .iter()
+        .filter(|m| **m != ui.primary && Some(**m) != inner)
+        .take(2)
+        .map(|m| format!("{} {}", m.short(), m.value(s)))
+        .collect();
+    if !line.is_empty() {
+        c.text(
+            regular,
+            11.0,
+            &line.join("   ·   "),
+            240.0,
+            304.0,
+            DIM,
+            Align::Center,
+        );
+    }
     c.into_image()
 }
 
@@ -711,15 +714,7 @@ fn draw_clock(ui: &Ui, s: &Stats) -> RgbImage {
     ui.bg(&mut c);
     let (bold, regular) = (ui.bold(), ui.regular());
 
-    c.text(
-        bold,
-        72.0,
-        &time_str(),
-        240.0,
-        128.0,
-        mix(ui.accent, WHITE, 0.25),
-        Align::Center,
-    );
+    c.text(bold, 72.0, &time_str(), 240.0, 128.0, WHITE, Align::Center);
     c.text(
         regular,
         13.0,
@@ -731,31 +726,17 @@ fn draw_clock(ui: &Ui, s: &Stats) -> RgbImage {
     );
     c.round_rect(168.0, 214.0, 312.0, 217.0, 1.5, ui.accent, 0.55);
 
-    let gpu = s.gpu.as_ref().and_then(|g| g.temp_c);
-    let cols: [(&str, String); 4] = [
-        ("CPU", temp_text(s.cpu_temp_c)),
-        ("GPU", temp_text(gpu)),
-        ("RAM", format!("{:.0}%", mem_pct(s))),
-        (
-            "ПОМПА",
-            match s.fans.first() {
-                Some(f) => group(f.rpm),
-                None => "—".into(),
-            },
-        ),
-    ];
     let positions = [
         (150.0, 292.0),
         (330.0, 292.0),
         (150.0, 350.0),
         (330.0, 350.0),
     ];
-    for (i, (label, value)) in cols.iter().enumerate() {
+    for (i, (label, value, frac)) in ui.all_views(s, 4).iter().enumerate() {
         let (x, y) = positions[i];
-        let color = if *label == "CPU" {
-            temp_color(ui, s.cpu_temp_c.unwrap_or(0.0))
-        } else {
-            WHITE
+        let color = match frac {
+            Some(f) => ui.bar_color(*f),
+            None => WHITE,
         };
         c.text(bold, 22.0, value, x, y, color, Align::Center);
         c.text(
@@ -768,19 +749,6 @@ fn draw_clock(ui: &Ui, s: &Stats) -> RgbImage {
             Align::Center,
         );
     }
-
-    c.text(
-        regular,
-        11.0,
-        &format!(
-            "нагрузка {:.0}%  ·  RAM {:.1}/{:.1} ГБ",
-            s.cpu_load_pct, s.mem_used_gb, s.mem_total_gb
-        ),
-        240.0,
-        414.0,
-        DIM,
-        Align::Center,
-    );
     c.into_image()
 }
 
@@ -788,8 +756,8 @@ fn draw_thermal(ui: &Ui, s: &Stats) -> RgbImage {
     let mut c = canvas_for(ui);
     ui.bg(&mut c);
     let (bold, regular) = (ui.bold(), ui.regular());
-    let temp = s.cpu_temp_c.unwrap_or(0.0);
-    let color = temp_color(ui, temp);
+    let (label, value, frac) = ui.primary_view(s);
+    let color = ui.metric_color(ui.primary, s);
 
     c.disc(240.0, 240.0, 206.0, mix([10, 16, 24], color, 0.10), 1.0);
     c.arc(
@@ -802,62 +770,38 @@ fn draw_thermal(ui: &Ui, s: &Stats) -> RgbImage {
         [44, 60, 80],
         0.9,
     );
-    if s.cpu_temp_c.is_some() {
+    if let Some(f) = frac {
         c.arc(
             240.0,
             240.0,
             214.0,
             ui.stroke(8.0),
             225.0,
-            225.0 + 270.0 * frac_temp(s.cpu_temp_c),
+            225.0 + 270.0 * f,
             color,
             1.0,
         );
     }
 
-    c.text(
-        regular,
-        13.0,
-        "ТЕМПЕРАТУРА CPU",
-        240.0,
-        150.0,
-        MUTED,
-        Align::Center,
-    );
-    c.text(
-        bold,
-        86.0,
-        &temp_text(s.cpu_temp_c),
-        240.0,
-        176.0,
-        WHITE,
-        Align::Center,
-    );
-    c.text(
-        regular,
-        15.0,
-        &format!("нагрузка {:.0}%", s.cpu_load_pct),
-        240.0,
-        292.0,
-        mix(color, WHITE, 0.5),
-        Align::Center,
-    );
+    c.text(regular, 13.0, &label, 240.0, 150.0, MUTED, Align::Center);
+    c.text(bold, 86.0, &value, 240.0, 176.0, WHITE, Align::Center);
 
-    let gpu = s.gpu.as_ref().and_then(|g| g.temp_c);
-    c.text(
-        regular,
-        13.0,
-        &format!(
-            "GPU {}   ·   RAM {:.0}%   ·   {}",
-            temp_text(gpu),
-            mem_pct(s),
-            fan_text(s)
-        ),
-        240.0,
-        360.0,
-        MUTED,
-        Align::Center,
-    );
+    let line: Vec<String> = ui
+        .row_views(s, 3)
+        .iter()
+        .map(|(l, v, _)| format!("{l} {v}"))
+        .collect();
+    if !line.is_empty() {
+        c.text(
+            regular,
+            13.0,
+            &line.join("   ·   "),
+            240.0,
+            350.0,
+            MUTED,
+            Align::Center,
+        );
+    }
     c.text(regular, 11.0, &date_str(), 240.0, 396.0, DIM, Align::Center);
     c.into_image()
 }
@@ -878,53 +822,18 @@ fn draw_grid(ui: &Ui, s: &Stats) -> RgbImage {
         Align::Center,
     );
 
-    let gpu = s.gpu.as_ref();
-    let cards: [(&str, String, String, Color, f32); 4] = [
-        (
-            "CPU",
-            temp_text(s.cpu_temp_c),
-            format!("{:.0}% нагрузки", s.cpu_load_pct),
-            temp_color(ui, s.cpu_temp_c.unwrap_or(0.0)),
-            (s.cpu_load_pct / 100.0).clamp(0.0, 1.0),
-        ),
-        (
-            "GPU",
-            temp_text(gpu.and_then(|g| g.temp_c)),
-            match gpu.and_then(|g| g.load_pct) {
-                Some(l) => format!("{l:.0}% загрузки"),
-                None => "нет данных".into(),
-            },
-            gpu_color(ui),
-            gpu.and_then(|g| g.load_pct)
-                .map(|l| (l / 100.0).clamp(0.0, 1.0))
-                .unwrap_or(0.0),
-        ),
-        (
-            "ПАМЯТЬ",
-            format!("{:.0}%", mem_pct(s)),
-            format!("{:.1} / {:.1} ГБ", s.mem_used_gb, s.mem_total_gb),
-            ui.accent,
-            (mem_pct(s) / 100.0).clamp(0.0, 1.0),
-        ),
-        (
-            "ПОМПА",
-            match s.fans.first() {
-                Some(f) => group(f.rpm),
-                None => "—".into(),
-            },
-            "об/мин".into(),
-            WHITE,
-            (s.fans.first().map(|f| f.rpm).unwrap_or(0) as f32 / 3000.0).clamp(0.0, 1.0),
-        ),
-    ];
     let rects = [
         (60.0, 100.0, 215.0, 210.0),
         (265.0, 100.0, 420.0, 210.0),
         (60.0, 270.0, 215.0, 380.0),
         (265.0, 270.0, 420.0, 380.0),
     ];
-    for (i, (label, value, sub, color, frac)) in cards.iter().enumerate() {
+    for (i, (label, value, frac)) in ui.all_views(s, 4).iter().enumerate() {
         let (x0, y0, x1, y1) = rects[i];
+        let color = match frac {
+            Some(f) => ui.bar_color(*f),
+            None => WHITE,
+        };
         c.round_rect(
             x0 - 1.0,
             y0 - 1.0,
@@ -952,28 +861,29 @@ fn draw_grid(ui: &Ui, s: &Stats) -> RgbImage {
             MUTED,
             Align::Left,
         );
-        c.text(bold, 26.0, value, x0 + 15.0, y0 + 34.0, *color, Align::Left);
-        c.text(regular, 10.0, sub, x0 + 15.0, y0 + 72.0, DIM, Align::Left);
-        let bh = ui.bar_h(5.0);
-        c.round_rect(
-            x0 + 15.0,
-            y1 - 8.0 - bh,
-            x1 - 15.0,
-            y1 - 8.0,
-            bh / 2.0,
-            [34, 48, 66],
-            1.0,
-        );
-        let w = ((x1 - x0 - 30.0) * frac).max(5.0);
-        c.round_rect(
-            x0 + 15.0,
-            y1 - 8.0 - bh,
-            x0 + 15.0 + w,
-            y1 - 8.0,
-            bh / 2.0,
-            ui.bar_color(*frac),
-            1.0,
-        );
+        c.text(bold, 26.0, value, x0 + 15.0, y0 + 34.0, color, Align::Left);
+        if let Some(f) = frac {
+            let bh = ui.bar_h(5.0);
+            c.round_rect(
+                x0 + 15.0,
+                y1 - 8.0 - bh,
+                x1 - 15.0,
+                y1 - 8.0,
+                bh / 2.0,
+                [34, 48, 66],
+                1.0,
+            );
+            let w = ((x1 - x0 - 30.0) * f).max(5.0);
+            c.round_rect(
+                x0 + 15.0,
+                y1 - 8.0 - bh,
+                x0 + 15.0 + w,
+                y1 - 8.0,
+                bh / 2.0,
+                ui.bar_color(*f),
+                1.0,
+            );
+        }
     }
     c.into_image()
 }
@@ -986,44 +896,28 @@ fn draw_mono(ui: &Ui, s: &Stats) -> RgbImage {
     c.text(regular, 12.0, &time_str(), 132.0, 62.0, MUTED, Align::Left);
     c.text(regular, 12.0, &date_str(), 348.0, 62.0, MUTED, Align::Right);
 
-    let gpu = s.gpu.as_ref().and_then(|g| g.temp_c);
-    let rows: [(&str, String, f32, Color); 3] = [
-        (
-            "ТЕМПЕРАТУРА CPU",
-            temp_text(s.cpu_temp_c),
-            52.0,
-            temp_color(ui, s.cpu_temp_c.unwrap_or(0.0)),
-        ),
-        ("GPU", temp_text(gpu), 36.0, gpu_color(ui)),
-        ("ПАМЯТЬ", format!("{:.0}%", mem_pct(s)), 36.0, WHITE),
-    ];
     let mut y = 104.0f32;
-    for (label, value, size, color) in rows.iter() {
-        c.round_rect(114.0, y + 2.0, 118.0, y + 2.0 + *size, 2.0, ui.accent, 0.85);
+    for (label, value, frac) in ui.all_views(s, 4) {
+        let size = if y < 150.0 { 52.0 } else { 36.0 };
+        let color = match frac {
+            Some(f) => ui.bar_color(f),
+            None => WHITE,
+        };
+        c.round_rect(114.0, y + 2.0, 118.0, y + 2.0 + size, 2.0, ui.accent, 0.85);
         c.text(
             regular,
             10.0,
-            label,
+            &label,
             132.0,
             y,
             mix(ui.accent, DIM, 0.35),
             Align::Left,
         );
-        c.text(bold, *size, value, 132.0, y + 12.0, *color, Align::Left);
+        c.text(bold, size, &value, 132.0, y + 12.0, color, Align::Left);
         y += size + 26.0;
         c.rect(132, y as i32, 348, y as i32 + 1, ui.accent, 0.28);
         y += 14.0;
     }
-    c.text(regular, 10.0, "ПОМПА", 132.0, y, DIM, Align::Left);
-    c.text(
-        bold,
-        24.0,
-        &fan_text(s),
-        132.0,
-        y + 12.0,
-        mix(ui.accent, WHITE, 0.5),
-        Align::Left,
-    );
     c.into_image()
 }
 
@@ -1124,8 +1018,9 @@ fn draw_racing(ui: &Ui, s: &Stats) -> RgbImage {
         c.line(x, 480.0, x + 90.0, 0.0, 1.0, [90, 130, 170], 0.05);
     }
     let (bold, regular) = (ui.bold(), ui.regular());
-    let temp = s.cpu_temp_c.unwrap_or(0.0);
-    let load = (s.cpu_load_pct / 100.0).clamp(0.0, 1.0);
+    let (label, value, frac) = ui.primary_view(s);
+    let color = ui.metric_color(ui.primary, s);
+    let f = frac.unwrap_or(0.0);
     let (cx, cy, r) = (240.0f32, 258.0f32, 168.0f32);
 
     ticks(
@@ -1146,35 +1041,30 @@ fn draw_racing(ui: &Ui, s: &Stats) -> RgbImage {
         cx,
         cy,
         r,
-        10.0,
+        ui.stroke(10.0),
         225.0,
-        225.0 + 270.0 * load,
-        [34, 224, 255],
+        225.0 + 270.0 * f,
+        color,
         1.0,
     );
-    let a = (225.0 + 270.0 * load).to_radians();
+    let a = (225.0 + 270.0 * f).to_radians();
     c.disc(
         cx + a.sin() * r,
         cy - a.cos() * r,
         6.0,
-        [190, 248, 255],
+        mix(color, WHITE, 0.6),
         1.0,
     );
 
     c.text(
         regular,
         11.0,
-        "CPU TEMP",
+        &label,
         cx,
         cy - 96.0,
         [120, 150, 175],
         Align::Center,
     );
-    let value = if s.cpu_temp_c.is_some() {
-        format!("{temp:.0}°C")
-    } else {
-        "—".into()
-    };
     c.text(bold, 58.0, &value, cx, cy - 62.0, WHITE, Align::Center);
     c.text(
         bold,
@@ -1214,21 +1104,22 @@ fn draw_racing(ui: &Ui, s: &Stats) -> RgbImage {
         Align::Center,
     );
 
-    let gpu = s.gpu.as_ref().and_then(|g| g.temp_c);
-    c.text(
-        regular,
-        13.0,
-        &format!(
-            "GPU {}   ·   RAM {:.0}%   ·   {}",
-            temp_text(gpu),
-            mem_pct(s),
-            fan_text(s)
-        ),
-        cx,
-        404.0,
-        [150, 170, 190],
-        Align::Center,
-    );
+    let line: Vec<String> = ui
+        .row_views(s, 2)
+        .iter()
+        .map(|(l, v, _)| format!("{l} {v}"))
+        .collect();
+    if !line.is_empty() {
+        c.text(
+            regular,
+            13.0,
+            &line.join("   ·   "),
+            cx,
+            404.0,
+            [150, 170, 190],
+            Align::Center,
+        );
+    }
     c.into_image()
 }
 
@@ -1251,16 +1142,10 @@ fn draw_vault(ui: &Ui, s: &Stats) -> RgbImage {
     );
     c.rect(60, 44, 420, 45, green, 0.35);
 
-    c.text(mono, 11.0, "CORE TEMP", 96.0, 62.0, dim, Align::Left);
-    let value = if s.cpu_temp_c.is_some() {
-        format!("{:.0}", s.cpu_temp_c.unwrap_or(0.0))
-    } else {
-        "--".into()
-    };
-    c.text(bold, 64.0, &value, 96.0, 82.0, green, Align::Left);
-    c.text(mono, 20.0, "°C", 202.0, 132.0, green, Align::Left);
+    let (label, value, _) = ui.primary_view(s);
+    c.text(mono, 11.0, &label, 96.0, 62.0, dim, Align::Left);
+    c.text(bold, 58.0, &value, 96.0, 84.0, green, Align::Left);
 
-    // bracket frame around the big reading
     for (x0, y0, x1, y1) in [
         (60.0, 58.0, 88.0, 58.0),
         (60.0, 58.0, 60.0, 86.0),
@@ -1274,19 +1159,11 @@ fn draw_vault(ui: &Ui, s: &Stats) -> RgbImage {
         c.line(x0, y0, x1, y1, 1.5, green, 0.5);
     }
 
-    let gpu = s.gpu.as_ref().and_then(|g| g.temp_c);
-    let rows = [
-        ("CPU", temp_text(s.cpu_temp_c)),
-        ("GPU", temp_text(gpu)),
-        ("MEM", format!("{:.0}%", mem_pct(s))),
-        ("PUMP", fan_text(s)),
-        ("NVME", temp_text(s.nvme_temp_c)),
-    ];
     let mut y = 206.0f32;
-    for (label, value) in rows.iter() {
-        c.text(mono, 13.0, label, 96.0, y, green, Align::Left);
+    for (label, value, _) in ui.row_views(s, 5) {
+        c.text(mono, 13.0, &label, 96.0, y, green, Align::Left);
         dotted_leader(&mut c, 170.0, 330.0, y + 8.0, dim);
-        c.text(mono, 13.0, value, 384.0, y, green, Align::Right);
+        c.text(mono, 13.0, &value, 384.0, y, green, Align::Right);
         y += 38.0;
     }
 
@@ -1326,50 +1203,30 @@ fn draw_crystal(ui: &Ui, s: &Stats) -> RgbImage {
         gold,
         Align::Center,
     );
-    let value = if s.cpu_temp_c.is_some() {
-        format!("{:.0}°", s.cpu_temp_c.unwrap_or(0.0))
-    } else {
-        "—".into()
-    };
-    c.text(serif, 74.0, &value, 240.0, 164.0, cream, Align::Center);
-    c.text(regular, 12.0, "CPU", 240.0, 254.0, gold, Align::Center);
-    c.line(190.0, 278.0, 290.0, 278.0, 1.0, gold, 0.5);
+    let (label, value, _) = ui.primary_view(s);
+    c.text(serif, 66.0, &value, 240.0, 176.0, cream, Align::Center);
+    c.text(regular, 12.0, &label, 240.0, 258.0, gold, Align::Center);
+    c.line(190.0, 282.0, 290.0, 282.0, 1.0, gold, 0.5);
 
-    let gpu = s.gpu.as_ref().and_then(|g| g.temp_c);
-    c.text(
-        serif,
-        20.0,
-        &format!("GPU {}", temp_text(gpu)),
-        156.0,
-        300.0,
-        cream,
-        Align::Center,
-    );
-    c.text(
-        serif,
-        20.0,
-        &format!("RAM {:.0}%", mem_pct(s)),
-        324.0,
-        300.0,
-        cream,
-        Align::Center,
-    );
-    diamond(&mut c, 240.0, 312.0, 4.0, gold, 0.7);
-    c.text(
-        serif,
-        18.0,
-        &fan_text(s),
-        240.0,
-        336.0,
-        cream,
-        Align::Center,
-    );
+    let mut y = 306.0f32;
+    for (label, value, _) in ui.row_views(s, 3) {
+        c.text(
+            serif,
+            20.0,
+            &format!("{label}  {value}"),
+            240.0,
+            y,
+            cream,
+            Align::Center,
+        );
+        y += 34.0;
+    }
     c.text(
         regular,
         11.0,
         &date_str(),
         240.0,
-        372.0,
+        414.0,
         [140, 160, 190],
         Align::Center,
     );
@@ -1405,14 +1262,10 @@ fn draw_vice(ui: &Ui, s: &Stats) -> RgbImage {
         [255, 214, 240],
         Align::Center,
     );
-    let value = if s.cpu_temp_c.is_some() {
-        format!("{:.0}°C", s.cpu_temp_c.unwrap_or(0.0))
-    } else {
-        "—".into()
-    };
+    let (label, value, _) = ui.primary_view(s);
     c.text(
         bold,
-        54.0,
+        50.0,
         &value,
         243.0,
         62.0,
@@ -1421,7 +1274,7 @@ fn draw_vice(ui: &Ui, s: &Stats) -> RgbImage {
     );
     c.text(
         bold,
-        54.0,
+        50.0,
         &value,
         240.0,
         59.0,
@@ -1431,32 +1284,29 @@ fn draw_vice(ui: &Ui, s: &Stats) -> RgbImage {
     c.text(
         regular,
         11.0,
-        "CPU",
+        &label,
         240.0,
-        126.0,
+        124.0,
         [255, 190, 225],
         Align::Center,
     );
 
-    let gpu = s.gpu.as_ref().and_then(|g| g.temp_c);
-    c.text(
-        bold,
-        15.0,
-        &format!("GPU {}   ·   RAM {:.0}%", temp_text(gpu), mem_pct(s)),
-        240.0,
-        356.0,
-        [120, 230, 255],
-        Align::Center,
-    );
-    c.text(
-        bold,
-        15.0,
-        &format!("ПОМПА {}", fan_text(s)),
-        240.0,
-        392.0,
-        [255, 160, 220],
-        Align::Center,
-    );
+    let line: Vec<String> = ui
+        .row_views(s, 2)
+        .iter()
+        .map(|(l, v, _)| format!("{l} {v}"))
+        .collect();
+    if !line.is_empty() {
+        c.text(
+            bold,
+            15.0,
+            &line.join("   ·   "),
+            240.0,
+            360.0,
+            [120, 230, 255],
+            Align::Center,
+        );
+    }
     c.into_image()
 }
 
@@ -1471,28 +1321,22 @@ fn draw_cyber(ui: &Ui, s: &Stats) -> RgbImage {
     hazard(&mut c, 464, 480);
     c.line(0.0, 58.0, 480.0, 18.0, 2.0, yellow, 0.45);
 
-    c.text(mono, 11.0, "CPU // TEMP", 72.0, 62.0, cyan, Align::Left);
-    let value = if s.cpu_temp_c.is_some() {
-        format!("{:.0}", s.cpu_temp_c.unwrap_or(0.0))
-    } else {
-        "--".into()
-    };
+    let (label, value, frac) = ui.primary_view(s);
+    c.text(mono, 11.0, &label, 72.0, 62.0, cyan, Align::Left);
     c.text(bold, 86.0, &value, 70.0, 82.0, yellow, Align::Left);
-    c.text(bold, 26.0, "°C", 200.0, 92.0, yellow, Align::Left);
 
-    // vertical load bar
-    let load = (s.cpu_load_pct / 100.0).clamp(0.0, 1.0);
+    let f = frac.unwrap_or(0.0);
     let bw = ui.stroke(16.0);
     let bx = 400.0 - bw / 2.0;
     c.round_rect(bx, 78.0, bx + bw, 320.0, bw / 2.0, [26, 30, 34], 1.0);
-    let h = 242.0 * load;
+    let h = 242.0 * f;
     c.round_rect(
         bx,
         320.0 - h,
         bx + bw,
         320.0,
         bw / 2.0,
-        ui.bar_color(load),
+        ui.bar_color(f),
         1.0,
     );
     let mut y = 320.0;
@@ -1510,16 +1354,10 @@ fn draw_cyber(ui: &Ui, s: &Stats) -> RgbImage {
         Align::Center,
     );
 
-    let gpu = s.gpu.as_ref().and_then(|g| g.temp_c);
-    let rows = [
-        ("GPU", temp_text(gpu)),
-        ("MEM", format!("{:.0}%", mem_pct(s))),
-        ("PUMP", fan_text(s)),
-    ];
     let mut yy = 352.0f32;
-    for (label, v) in rows.iter() {
-        c.text(mono, 11.0, label, 72.0, yy, cyan, Align::Left);
-        c.text(mono, 15.0, v, 150.0, yy - 3.0, WHITE, Align::Left);
+    for (label, value, _) in ui.row_views(s, 3) {
+        c.text(mono, 11.0, &label, 72.0, yy, cyan, Align::Left);
+        c.text(mono, 15.0, &value, 150.0, yy - 3.0, WHITE, Align::Left);
         c.rect(
             72,
             (yy + 26.0) as i32,
@@ -1530,15 +1368,6 @@ fn draw_cyber(ui: &Ui, s: &Stats) -> RgbImage {
         );
         yy += 34.0;
     }
-    c.text(
-        mono,
-        10.0,
-        "SYS // ONLINE",
-        240.0,
-        440.0,
-        [150, 150, 120],
-        Align::Center,
-    );
     c.into_image()
 }
 
@@ -1551,7 +1380,6 @@ fn draw_doom(ui: &Ui, s: &Stats) -> RgbImage {
         c.rect(x, y, x + 3, y + 3, [90, 22, 16], 0.22);
     }
     let (bold, mono) = (ui.bold(), ui.mono());
-    let red = [255, 59, 31];
     let amber = [201, 162, 39];
     let white = [242, 232, 222];
 
@@ -1564,75 +1392,34 @@ fn draw_doom(ui: &Ui, s: &Stats) -> RgbImage {
         amber,
         Align::Center,
     );
-    let value = if s.cpu_temp_c.is_some() {
-        format!("{:.0}", s.cpu_temp_c.unwrap_or(0.0))
-    } else {
-        "--".into()
-    };
-    c.text(bold, 92.0, &value, 214.0, 62.0, white, Align::Center);
-    c.text(bold, 22.0, "°C", 322.0, 118.0, red, Align::Left);
+    let (label, value, _) = ui.primary_view(s);
+    c.text(mono, 10.0, &label, 240.0, 52.0, amber, Align::Center);
+    c.text(bold, 84.0, &value, 240.0, 76.0, white, Align::Center);
 
-    let gpu_load = s.gpu.as_ref().and_then(|g| g.load_pct);
-    let rows: [(&str, f32); 3] = [
-        ("CPU LOAD", (s.cpu_load_pct / 100.0).clamp(0.0, 1.0)),
-        (
-            "GPU LOAD",
-            (gpu_load.unwrap_or(0.0) / 100.0).clamp(0.0, 1.0),
-        ),
-        ("MEMORY", (mem_pct(s) / 100.0).clamp(0.0, 1.0)),
-    ];
     let mut y = 232.0f32;
-    for (label, frac) in rows.iter() {
-        c.text(mono, 10.0, label, 96.0, y, amber, Align::Left);
-        c.text(
-            mono,
-            11.0,
-            &format!("{:.0}%", frac * 100.0),
-            384.0,
-            y,
-            white,
-            Align::Right,
-        );
-        let bh = ui.bar_h(14.0);
-        c.round_rect(96.0, y + 20.0, 384.0, y + 20.0 + bh, 3.0, [40, 18, 14], 1.0);
-        let w = 288.0 * frac;
-        c.round_rect(
-            96.0,
-            y + 20.0,
-            96.0 + w.max(6.0),
-            y + 20.0 + bh,
-            3.0,
-            ui.bar_color(*frac),
-            1.0,
-        );
-        // hatch marks
-        let mut hx = 110.0;
-        while hx < 384.0 {
-            c.rect(
-                hx as i32,
-                (y + 20.0) as i32,
-                hx as i32 + 1,
-                (y + 34.0) as i32,
-                [0, 0, 0],
-                0.25,
+    for (label, value, frac) in ui.row_views(s, 3) {
+        let f = frac.unwrap_or(0.0);
+        c.text(mono, 10.0, &label, 96.0, y, amber, Align::Left);
+        c.text(mono, 11.0, &value, 384.0, y, white, Align::Right);
+        if frac.is_some() {
+            let bh = ui.bar_h(14.0);
+            c.round_rect(96.0, y + 20.0, 384.0, y + 20.0 + bh, 3.0, [40, 18, 14], 1.0);
+            let w = 288.0 * f;
+            c.round_rect(
+                96.0,
+                y + 20.0,
+                96.0 + w.max(6.0),
+                y + 20.0 + bh,
+                3.0,
+                ui.bar_color(f),
+                1.0,
             );
-            hx += 16.0;
         }
         y += 62.0;
     }
-
-    let gpu_temp = s.gpu.as_ref().and_then(|g| g.temp_c);
-    c.text(
-        mono,
-        11.0,
-        &format!("GPU {}   ·   {}", temp_text(gpu_temp), fan_text(s)),
-        240.0,
-        424.0,
-        [170, 120, 110],
-        Align::Center,
-    );
     c.into_image()
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
