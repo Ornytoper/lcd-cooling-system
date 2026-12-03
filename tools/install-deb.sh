@@ -18,7 +18,7 @@ if [ -z "$deb" ]; then
 fi
 
 echo "пакет: $deb"
-$SUDO apt-get install -y "$deb"
+$SUDO apt-get install -y -o Dpkg::Options::=--force-confold "$deb"
 
 # Настройки пользователя не перетираем: копируем только при первой установке.
 if [ ! -f /etc/lcd-cooling-system/config.toml ] && [ -f "$root/config.toml" ]; then
