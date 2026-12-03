@@ -11,10 +11,18 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 bin="$here/target/release/turzx-lcd"
 unit=/etc/systemd/system/turzx-lcd.service
 
+if [[ "$here" == *"/.local/share/Trash/"* ]]; then
+    echo "похоже, проект запущен из Корзины: $here" >&2
+    echo "запустите скрипт из рабочей папки проекта (лучше абсолютным путём)" >&2
+    exit 1
+fi
+
 if [[ ! -x "$bin" ]]; then
     echo "нет бинарника $bin — сначала: cargo build --release" >&2
     exit 1
 fi
+
+echo "проект: $here"
 
 # A manually started daemon holds an exclusive lock on the serial port and
 # would make the service restart forever.

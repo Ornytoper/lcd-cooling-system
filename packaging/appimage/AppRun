@@ -1,0 +1,23 @@
+#!/bin/sh
+# AppImage entry point: settings window by default, daemon with --daemon.
+HERE="$(dirname "$(readlink -f "$0")")"
+CFG="${XDG_CONFIG_HOME:-$HOME/.config}/lcd-cooling-system/config.toml"
+
+if ! mkdir -p "$(dirname "$CFG")" 2>/dev/null; then
+    # read-only home (live session, sandbox): fall back to a temp config
+    CFG="${TMPDIR:-/tmp}/lcd-cooling-system-$(id -u)/config.toml"
+    mkdir -p "$(dirname "$CFG")"
+fi
+if [ ! -f "$CFG" ]; then
+    cp "$HERE/usr/share/lcd-cooling-system/config.toml" "$CFG" 2>/dev/null || true
+fi
+
+case "$1" in
+    --daemon)
+        shift
+        exec "$HERE/usr/bin/turzx-lcd" --config "$CFG" "$@"
+        ;;
+    *)
+        exec "$HERE/usr/bin/turzx-lcd-gui" --config "$CFG" "$@"
+        ;;
+esac

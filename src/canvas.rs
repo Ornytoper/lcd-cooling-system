@@ -61,6 +61,9 @@ pub struct Canvas {
     pub width: u32,
     pub height: u32,
     pub data: Vec<u8>,
+    /// Multiplier applied to every text size, so a skin can scale all of its
+    /// typography at once.
+    pub text_scale: f32,
 }
 
 impl Canvas {
@@ -69,7 +72,14 @@ impl Canvas {
             width,
             height,
             data: vec![0; (width * height * 3) as usize],
+            text_scale: 1.0,
         }
+    }
+
+    pub fn with_text_scale(width: u32, height: u32, text_scale: f32) -> Self {
+        let mut c = Self::new(width, height);
+        c.text_scale = text_scale;
+        c
     }
 
     #[inline]
@@ -237,7 +247,7 @@ impl Canvas {
     // ------------------------------------------------------------------ text
 
     pub fn text_width(&self, font: &FontVec, size: f32, text: &str) -> f32 {
-        let scaled = font.as_scaled(PxScale::from(size));
+        let scaled = font.as_scaled(PxScale::from(size * self.text_scale));
         let mut w = 0.0;
         let mut prev = None;
         for ch in text.chars() {
@@ -264,6 +274,7 @@ impl Canvas {
         color: Color,
         align: Align,
     ) -> f32 {
+        let size = size * self.text_scale;
         let width = self.text_width(font, size, text);
         let start_x = match align {
             Align::Left => x,

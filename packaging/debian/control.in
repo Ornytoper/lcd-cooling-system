@@ -1,0 +1,15 @@
+Package: lcd-cooling-system
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: Sergey Lukin <siarhei.lukin@bbsoft.bet>
+Section: utils
+Priority: optional
+Depends: libc6 (>= 2.35), libgcc-s1, fonts-dejavu-core
+Recommends: libgl1, libegl1, libxkbcommon0, libwayland-client0, libx11-6, libxcb1
+Installed-Size: @SIZE@
+Homepage: https://github.com/Ornytoper/lcd-cooling-system
+Description: dashboard and settings UI for TURZX/Turing Rev C USB LCD panels
+ Dashboard with selectable skins, accent colour and live sensor data
+ (CPU/GPU temperature, load, memory, pump RPM) for the round 2.1" USB
+ LCD used on AIO water coolers, plus a settings window and a systemd
+ service.

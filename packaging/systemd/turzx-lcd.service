@@ -1,0 +1,14 @@
+[Unit]
+Description=Dashboard for the AIO round USB LCD (TURZX/Turing Rev C)
+After=multi-user.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/turzx-lcd --config /etc/lcd-cooling-system/config.toml
+Restart=always
+RestartSec=5
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

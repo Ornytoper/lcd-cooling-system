@@ -109,6 +109,11 @@ impl Config {
                 }
             }
         }
+        // Installed package location (see packaging/debian).
+        let system = PathBuf::from("/etc/lcd-cooling-system/config.toml");
+        if system.exists() {
+            return system;
+        }
         local
     }
 

@@ -1,0 +1,24 @@
+# Настройки демона lcd-cooling-system (пакетная установка).
+# Файл принадлежит root:users с правами 664, чтобы окно настроек могло его
+# переписывать от имени пользователя, а демон — читать на лету.
+
+[display]
+port = "auto"
+brightness = 55
+rotation = 270
+width = 480
+height = 480
+flow_control = false
+format = "auto"
+
+[update]
+interval_ms = 1000
+full_frame_every = 1
+
+[theme]
+skin = "dial"
+accent = "#35C8FF"
+background = ""
+
+[stats]
+gpu = true

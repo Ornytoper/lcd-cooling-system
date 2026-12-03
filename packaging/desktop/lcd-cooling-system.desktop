@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Экран СЖО — оформление
+Comment=Выбор скина, цвета, поворота и яркости круглого экрана СЖО
+Exec=turzx-lcd-gui
+Icon=lcd-cooling-system
+Terminal=false
+Categories=Settings;HardwareSettings;Utility;
+Keywords=lcd;cooler;aio;turzx;turing;

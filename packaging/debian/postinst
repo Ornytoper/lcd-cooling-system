@@ -1,0 +1,28 @@
+#!/bin/sh
+set -e
+
+CONFIG=/etc/lcd-cooling-system/config.toml
+
+# Прежняя ручная установка держала юнит в /etc — он перекрыл бы пакетный.
+if [ -f /etc/systemd/system/turzx-lcd.service ]; then
+    if grep -q "target/release/turzx-lcd" /etc/systemd/system/turzx-lcd.service 2>/dev/null; then
+        echo "lcd-cooling-system: удаляю прежний юнит из /etc/systemd/system (ручная установка)"
+        rm -f /etc/systemd/system/turzx-lcd.service
+    fi
+fi
+
+# Окно настроек работает от пользователя и должно уметь переписывать конфиг,
+# а демон читает его на лету.
+if [ -f "$CONFIG" ]; then
+    chown root:users "$CONFIG" 2>/dev/null || true
+    chmod 664 "$CONFIG" 2>/dev/null || true
+fi
+
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || true
+fi
+
+echo "lcd-cooling-system установлен."
+echo "  автозапуск: sudo systemctl enable --now turzx-lcd"
+echo "  настройки:  turzx-lcd-gui"
+exit 0

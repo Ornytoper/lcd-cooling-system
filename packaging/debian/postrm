@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+if [ -d /run/systemd/system ]; then
+    systemctl disable turzx-lcd.service >/dev/null 2>&1 || true
+    systemctl daemon-reload || true
+fi
+if [ "$1" = "purge" ]; then
+    rm -rf /etc/lcd-cooling-system
+fi
+exit 0

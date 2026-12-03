@@ -11,6 +11,13 @@ use image::RgbImage;
 use crate::canvas::{mix, Align, Canvas, Color, DIM, MUTED, WHITE};
 use crate::stats::Stats;
 
+/// Text size multiplier for the whole set of skins.
+const TEXT_SCALE: f32 = 1.14;
+
+fn canvas() -> Canvas {
+    Canvas::with_text_scale(480, 480, TEXT_SCALE)
+}
+
 // ---------------------------------------------------------------- public API
 
 pub struct Ui<'a> {
@@ -201,6 +208,7 @@ fn fan_text(s: &Stats) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn bar(c: &mut Canvas, ui: &Ui, x0: f32, x1: f32, y: f32, h: f32, frac: f32, color: Color) {
     // the empty part of the track keeps a hint of the chosen accent colour
     c.round_rect(
@@ -248,7 +256,7 @@ fn dial_ring(c: &mut Canvas, ui: &Ui, s: &Stats, cx: f32, cy: f32, r: f32, th: f
 // --------------------------------------------------------------------- skins
 
 fn draw_dial(ui: &Ui, s: &Stats) -> RgbImage {
-    let mut c = Canvas::new(480, 480);
+    let mut c = canvas();
     ui.bg(&mut c);
     let (bold, regular) = (ui.bold(), ui.regular());
 
@@ -349,20 +357,14 @@ fn draw_dial(ui: &Ui, s: &Stats) -> RgbImage {
     }
     c.text(regular, 11.0, &last, 240.0, 426.0, DIM, Align::Center);
 
-    let mut bottom = s.cpu_model.clone();
-    if !s.uptime.is_empty() {
-        if !bottom.is_empty() {
-            bottom.push_str("  ·  ");
-        }
-        bottom.push_str(&format!("uptime {}", s.uptime));
-    }
-    if !bottom.is_empty() {
+    if !s.cpu_model.is_empty() {
+        let model: String = s.cpu_model.chars().take(24).collect();
         c.text(
             regular,
-            10.0,
-            &bottom,
+            9.0,
+            &model,
             240.0,
-            448.0,
+            446.0,
             [52, 66, 84],
             Align::Center,
         );
@@ -371,7 +373,7 @@ fn draw_dial(ui: &Ui, s: &Stats) -> RgbImage {
 }
 
 fn draw_minimal(ui: &Ui, s: &Stats) -> RgbImage {
-    let mut c = Canvas::new(480, 480);
+    let mut c = canvas();
     ui.bg(&mut c);
     let (bold, regular) = (ui.bold(), ui.regular());
     let temp = s.cpu_temp_c.unwrap_or(0.0);
@@ -415,7 +417,7 @@ fn draw_minimal(ui: &Ui, s: &Stats) -> RgbImage {
 }
 
 fn draw_bars(ui: &Ui, s: &Stats) -> RgbImage {
-    let mut c = Canvas::new(480, 480);
+    let mut c = canvas();
     ui.bg(&mut c);
     let (bold, regular) = (ui.bold(), ui.regular());
 
@@ -471,7 +473,7 @@ fn draw_bars(ui: &Ui, s: &Stats) -> RgbImage {
 }
 
 fn draw_dual(ui: &Ui, s: &Stats) -> RgbImage {
-    let mut c = Canvas::new(480, 480);
+    let mut c = canvas();
     ui.bg(&mut c);
     let (bold, regular) = (ui.bold(), ui.regular());
     let cpu = s.cpu_temp_c;
@@ -536,7 +538,7 @@ fn draw_dual(ui: &Ui, s: &Stats) -> RgbImage {
 }
 
 fn draw_clock(ui: &Ui, s: &Stats) -> RgbImage {
-    let mut c = Canvas::new(480, 480);
+    let mut c = canvas();
     ui.bg(&mut c);
     let (bold, regular) = (ui.bold(), ui.regular());
 
@@ -608,7 +610,7 @@ fn draw_clock(ui: &Ui, s: &Stats) -> RgbImage {
 }
 
 fn draw_thermal(ui: &Ui, s: &Stats) -> RgbImage {
-    let mut c = Canvas::new(480, 480);
+    let mut c = canvas();
     ui.bg(&mut c);
     let (bold, regular) = (ui.bold(), ui.regular());
     let temp = s.cpu_temp_c.unwrap_or(0.0);
@@ -677,7 +679,7 @@ fn draw_thermal(ui: &Ui, s: &Stats) -> RgbImage {
 }
 
 fn draw_grid(ui: &Ui, s: &Stats) -> RgbImage {
-    let mut c = Canvas::new(480, 480);
+    let mut c = canvas();
     ui.bg(&mut c);
     let (bold, regular) = (ui.bold(), ui.regular());
 
@@ -792,7 +794,7 @@ fn draw_grid(ui: &Ui, s: &Stats) -> RgbImage {
 }
 
 fn draw_mono(ui: &Ui, s: &Stats) -> RgbImage {
-    let mut c = Canvas::new(480, 480);
+    let mut c = canvas();
     ui.bg(&mut c);
     let (bold, regular) = (ui.bold(), ui.regular());
 

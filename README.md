@@ -23,6 +23,58 @@
 | `grid` | Плитка | Четыре карточки: CPU, GPU, память, помпа |
 | `mono` | Типографика | Монохромный список крупным шрифтом |
 
+Размер всех надписей задаётся одной константой `TEXT_SCALE` в
+`src/skins.rs` (сейчас 1.14) — увеличить или уменьшить всю типографику можно
+одним числом. Прогресс-бары в «Полосах», мини-бары «Плитки» и дуга нагрузки
+«Циферблата» окрашиваются по заполнению: зелёный → жёлтый → красный.
+
+## Установка из пакета
+
+Готовые пакеты — в разделе **Releases** на GitHub
+(https://github.com/Ornytoper/lcd-cooling-system/releases).
+
+### Debian / Ubuntu (.deb)
+
+```bash
+sudo apt install ./lcd-cooling-system_0.2.0_amd64.deb
+sudo systemctl enable --now turzx-lcd     # автозапуск
+turzx-lcd-gui                             # окно настроек
+```
+
+Пакет ставит:
+
+* `/usr/bin/turzx-lcd`, `/usr/bin/turzx-lcd-gui`;
+* `turzx-lcd.service` в `/usr/lib/systemd/system`;
+* конфиг `/etc/lcd-cooling-system/config.toml` (`root:users`, 664 — окно
+  настроек переписывает его напрямую, демон читает на лету);
+* ярлык и иконку в меню приложений.
+
+Удаление: `sudo apt remove lcd-cooling-system`, с конфигом —
+`sudo apt purge lcd-cooling-system`.
+
+### AppImage (любой дистрибутив)
+
+```bash
+chmod +x lcd-cooling-system-0.2.0-x86_64.AppImage
+./lcd-cooling-system-0.2.0-x86_64.AppImage           # окно настроек
+./lcd-cooling-system-0.2.0-x86_64.AppImage --daemon  # демон (нужен доступ к /dev/ttyACM0)
+```
+
+Конфиг AppImage держит в `~/.config/lcd-cooling-system/config.toml`.
+Автозапуск через systemd — только у .deb; у AppImage демон запускается вручную
+(или добавьте его в автозагрузку сессии).
+
+### Сборка пакетов
+
+```bash
+bash packaging/build-deb.sh        # -> dist/*.deb
+bash packaging/build-appimage.sh   # -> dist/*.AppImage (FUSE не нужен)
+bash tools/install-deb.sh          # установить .deb на эту машину
+```
+
+На каждый тег `v*` GitHub Actions (`.github/workflows/release.yml`) собирает
+.deb и AppImage и публикует их в релизе.
+
 ## Что проверено на этом компьютере
 
 - Устройство: `1a86:ca21` «Turing UsbMonitor» (serial `CT21INCH`, спящий) и
@@ -65,8 +117,8 @@ bash tools/lcd.sh -v            # Ctrl+C чтобы остановить
 # разовая проверка картинки
 bash tools/lcd.sh --test -v --hold 15
 
-# все превью скинов в PNG
-./target/release/turzx-lcd --skins target/skins
+# все превью скинов в PNG (--demo — с демонстрационными данными)
+./target/release/turzx-lcd --demo --skins target/demo
 
 # превью одного скина без записи на экран
 ./target/release/turzx-lcd --preview preview.png
