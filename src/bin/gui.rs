@@ -483,25 +483,11 @@ impl eframe::App for App {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.vertical_centered(|ui| {
                 ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.label("Скин:");
-                    egui::ComboBox::from_id_salt("skin-combo")
-                        .width(230.0)
-                        .selected_text(
-                            egui::RichText::new(skins::all()[self.selected].title).size(15.0),
-                        )
-                        .show_ui(ui, |ui| {
-                            for (i, skin) in skins::all().iter().enumerate() {
-                                if ui
-                                    .selectable_label(i == self.selected, skin.title)
-                                    .clicked()
-                                {
-                                    self.selected = i;
-                                    self.render_big(ctx);
-                                }
-                            }
-                        });
-                });
+                ui.label(
+                    egui::RichText::new(format!("Скин: {}", skins::all()[self.selected].title))
+                        .size(15.0)
+                        .strong(),
+                );
                 ui.add_space(2.0);
                 if let Some(tex) = &self.big {
                     let sized =
